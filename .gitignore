@@ -11,5 +11,14 @@ wheels/
 
 # Local model configuration and credentials
 .env
+
+# Local discovery and test artifacts
 discovery-traces/
 discovery-draft.md
+/test-output/
+/test-results/
+.pytest_cache/
+.coverage
+.coverage.*
+/coverage.xml
+/htmlcov/
