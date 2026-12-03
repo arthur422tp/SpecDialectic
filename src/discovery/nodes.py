@@ -1,0 +1,167 @@
+"""Single-turn nodes with injected proposal, validation, review and planning."""
+
+from collections.abc import Callable
+
+from .state import (
+    Action,
+    DiscoveryGraphState,
+    Message,
+    Preview,
+    Proposal,
+    Recommendation,
+    Review,
+    Session,
+    Snapshot,
+    Status,
+    TurnOutcome,
+)
+
+EXPECTED_FAILURES = (OSError, ValueError, TypeError)
+
+
+def check_action(action: Action) -> None:
+    if (
+        not isinstance(action, Action)
+        or not isinstance(action.reply, str)
+        or not action.reply.strip()
+    ):
+        raise ValueError("Missing reply")
+    if action.question is not None and (
+        not isinstance(action.question, str)
+        or not action.question.strip()
+        or action.question not in action.reply
+    ):
+        raise ValueError("The recorded question must appear in the reply")
+
+
+def propose_direct(
+    state: DiscoveryGraphState, propose: Callable[[DiscoveryGraphState], Proposal]
+) -> DiscoveryGraphState:
+    try:
+        proposal = propose(state)
+        if not isinstance(proposal, Proposal):
+            raise ValueError("Invalid proposal")
+        check_action(proposal.action)
+    except EXPECTED_FAILURES as error:
+        return {"error": f"propose: {type(error).__name__}"}
+    return {"raw_patch": proposal.patch, "action": proposal.action}
+
+
+def extract_patch(
+    state: DiscoveryGraphState, extract: Callable[[DiscoveryGraphState], object]
+) -> DiscoveryGraphState:
+    try:
+        return {"raw_patch": extract(state)}
+    except EXPECTED_FAILURES as error:
+        return {"error": f"extract: {type(error).__name__}"}
+
+
+def validate_patch(
+    state: DiscoveryGraphState, validate: Callable[[DiscoveryGraphState], Preview]
+) -> DiscoveryGraphState:
+    try:
+        preview = validate(state)
+        if not isinstance(preview, Preview):
+            raise ValueError("Invalid preview")
+    except EXPECTED_FAILURES as error:
+        return {"error": f"validate: {type(error).__name__}"}
+    return {"preview": preview}
+
+
+def review_discovery(
+    state: DiscoveryGraphState, review: Callable[[DiscoveryGraphState], Review]
+) -> DiscoveryGraphState:
+    try:
+        result = review(state)
+        if (
+            not isinstance(result, Review)
+            or result.verdict not in ("continue", "converged", "blocked", "inconclusive")
+            or not isinstance(result.summary, str)
+            or not result.summary.strip()
+        ):
+            raise ValueError("Invalid review")
+    except EXPECTED_FAILURES as error:
+        return inconclusive(f"review: {type(error).__name__}")
+    return {"review": result}
+
+
+def plan_and_reply(
+    state: DiscoveryGraphState, plan: Callable[[DiscoveryGraphState], Action]
+) -> DiscoveryGraphState:
+    try:
+        action = plan(state)
+        check_action(action)
+        if state["review"].verdict == "converged" and action.question is not None:
+            raise ValueError("A convergence summary cannot ask a substantive question")
+    except EXPECTED_FAILURES as error:
+        return inconclusive(f"plan: {type(error).__name__}")
+    return {"action": action}
+
+
+def inconclusive(error: str) -> DiscoveryGraphState:
+    return {"review": Review("inconclusive", ""), "error": error}
+
+
+def pause_reply(state: DiscoveryGraphState) -> DiscoveryGraphState:
+    command = state["command"]
+    if command == "budget_stop":
+        return {"action": Action("The experiment reached its interaction budget.")}
+    return {"action": Action("Discussion paused. The draft can still be exported.")}
+
+
+def blocked_reply(state: DiscoveryGraphState) -> DiscoveryGraphState:
+    return {"action": Action(f"Discussion is blocked. {state['review'].summary}")}
+
+
+def fallback(state: DiscoveryGraphState) -> DiscoveryGraphState:
+    if "preview" in state:
+        return {"action": Action("The next discussion step is uncertain. The draft can still be exported.")}
+    return {"action": Action("Your message was kept. The draft could not be updated this turn.")}
+
+
+def commit_turn(
+    state: DiscoveryGraphState, sessions: dict[str, Session]
+) -> DiscoveryGraphState:
+    base = state["base"]
+    preview = state.get("preview", Preview(base.items))
+    action = state["action"]
+    review = state.get("review")
+    user_message = state["user_message"]
+    turn_id = state["turn_id"]
+    changed = preview.items != base.items
+    revision = base.revision + int(changed)
+
+    reply = action.reply
+    status: Status = "exploring"
+    recommendation = None
+    if review and review.verdict == "converged":
+        status = "awaiting_confirmation"
+        recommendation = Recommendation(turn_id, revision)
+        reply += "\n\nPlease confirm this draft, or continue the discussion."
+    elif review and review.verdict in ("blocked", "inconclusive"):
+        status = "paused"
+    elif state["command"] != "message" or "error" in state:
+        status = "paused"
+        if state["command"] == "budget_stop" and base.status == "completed":
+            status = "completed"
+
+    if changed:
+        items = "\n".join(f"- {item}" for item in preview.items) or "- (empty)"
+        reply += f"\n\nSaved draft (revision {revision}):\n{items}"
+
+    messages = base.messages + ((user_message,) if user_message else ())
+    messages += (Message(f"{turn_id}:assistant", "assistant", reply),)
+    questions = base.questions
+    if action.question is not None:
+        questions += (action.question,)
+
+    snapshot = Snapshot(preview.items, revision, messages, questions, status, recommendation)
+    outcome = TurnOutcome(
+        snapshot, reply, review, preview.rejected_operations, state.get("error")
+    )
+    sessions[state["session_id"]] = Session(snapshot, outcome)
+    return {"committed_outcome": outcome}
+
+
+def render_response(state: DiscoveryGraphState) -> DiscoveryGraphState:
+    return {"response": state["committed_outcome"].response}
