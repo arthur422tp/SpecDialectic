@@ -44,6 +44,20 @@ def check_action(action: Action) -> None:
         raise ValueError("Invalid action target")
 
 
+def check_reviewed_action(action: Action, review: Review, preview: Preview) -> None:
+    check_action(action)
+    if review.verdict == "converged" and action.question is not None:
+        raise ValueError("A convergence summary cannot ask a substantive question")
+    if action.target is not None and (
+        action.target.kind != "item"
+        or not any(
+            isinstance(item, RequirementItem) and item.id == action.target.id
+            for item in preview.items
+        )
+    ):
+        raise ValueError("Action target must exist in the reviewed preview")
+
+
 def propose_direct(
     state: DiscoveryGraphState, propose: Callable[[DiscoveryGraphState], Proposal]
 ) -> DiscoveryGraphState:
@@ -101,17 +115,7 @@ def plan_and_reply(
 ) -> DiscoveryGraphState:
     try:
         action = plan(state)
-        check_action(action)
-        if state["review"].verdict == "converged" and action.question is not None:
-            raise ValueError("A convergence summary cannot ask a substantive question")
-        if action.target is not None and (
-            action.target.kind != "item"
-            or not any(
-                isinstance(item, RequirementItem) and item.id == action.target.id
-                for item in state["preview"].items
-            )
-        ):
-            raise ValueError("Action target must exist in the reviewed preview")
+        check_reviewed_action(action, state["review"], state["preview"])
     except EXPECTED_FAILURES as error:
         return inconclusive(f"plan: {type(error).__name__}")
     return {"action": action}
@@ -249,6 +253,7 @@ def commit_turn(
         event,
         preview.applied_operations,
         action_warning,
+        tuple(state.get("model_attempts", ())),
     )
     session = sessions.get(state["session_id"], Session())
     sessions[state["session_id"]] = Session(

@@ -1,6 +1,6 @@
 # Requirement Discovery
 
-P0a M1.1 uses mock dependencies to exercise two single-turn LangGraph workflows. See the [design documents](docs/README.md) for the project scope.
+P0a includes B and B+R single-turn LangGraph workflows, typed patch validation, and an optional model adapter. See the [design documents](docs/README.md) for the project scope.
 
 ```sh
 uv sync
@@ -43,3 +43,36 @@ current user message ID and prior committed message IDs as evidence. The
 validator records per-operation errors, and the reviewer and planner receive
 the validated preview. The conversation router and test doubles can continue
 to inject a validator.
+
+## Run with a model endpoint
+
+Copy `.env.template` to `.env` and fill in the full Chat Completions URL and
+model identifier for your remote API or local deployment. The endpoint must
+support JSON mode. Leave `DISCOVERY_MODEL_API_KEY` empty if authentication
+is unnecessary. A bearer key requires HTTPS.
+
+```sh
+PYTHONPATH=src uv run --env-file .env python - <<'PY'
+import os
+from discovery.llm import ChatCompletionsModel, build_model_br
+
+model = ChatCompletionsModel(
+    os.environ["DISCOVERY_MODEL_ENDPOINT"],
+    os.environ["DISCOVERY_MODEL_NAME"],
+    api_key=os.getenv("DISCOVERY_MODEL_API_KEY") or None,
+    timeout=float(os.getenv("DISCOVERY_MODEL_TIMEOUT_SECONDS") or "20"),
+)
+discovery = build_model_br(model)
+result = discovery.turn("demo", "I need to see daily order volumes.")
+print(result.response)
+print(result.snapshot.status, result.model_attempts)
+PY
+```
+
+Use `build_model_b(model)` for the direct-proposal arm. Both builders also
+accept a callable that takes the system instruction and JSON context and
+returns one JSON string per provider attempt. The shared budget allows one
+retry per turn and at most four total attempts. The HTTP adapter applies a
+20-second socket timeout by default. Each outcome records the stage, elapsed
+time, and error type for each attempt. After the user explicitly confirms the
+draft, pass the latest recommendation to `discovery.confirm`.

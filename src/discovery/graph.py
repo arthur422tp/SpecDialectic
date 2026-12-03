@@ -80,6 +80,7 @@ class DiscoveryGraph:
                 "turn_id": turn_id,
                 "control_event": event,
                 "user_message": user_message,
+                "model_attempts": [],
             }
         )
         return state["committed_outcome"]

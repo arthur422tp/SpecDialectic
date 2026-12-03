@@ -1,4 +1,4 @@
-"""Temporary data contracts for the M1.1 graph topology."""
+"""State contracts for single-turn discovery."""
 
 from dataclasses import dataclass
 from typing import Literal, TypedDict
@@ -8,6 +8,7 @@ from .domain import AppliedOperation, RejectedOperation, RequirementItem
 
 Status = Literal["exploring", "awaiting_confirmation", "paused", "completed"]
 Verdict = Literal["continue", "converged", "blocked", "inconclusive"]
+ModelStage = Literal["propose", "extract", "review", "plan"]
 TurnCommand = Literal["message", "pause", "stop", "budget_stop"]
 
 
@@ -62,6 +63,14 @@ class Preview:
 class Review:
     verdict: Verdict
     summary: str
+    findings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ModelAttempt:
+    stage: ModelStage
+    elapsed_seconds: float
+    error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -91,6 +100,7 @@ class TurnOutcome:
     control_event: SessionControlEvent | None = None
     applied_operations: tuple[AppliedOperation, ...] = ()
     action_warning: str | None = None
+    model_attempts: tuple[ModelAttempt, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -114,3 +124,4 @@ class DiscoveryGraphState(TypedDict, total=False):
     error: str
     committed_outcome: TurnOutcome
     response: str
+    model_attempts: list[ModelAttempt]
