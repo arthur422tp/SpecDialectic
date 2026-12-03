@@ -29,3 +29,17 @@ PY
 ```
 
 `build_b` takes a direct `propose` callback and a `validate` callback. `build_br` takes separate extraction, validation, review, and planning callbacks. Use the same instance and session ID for subsequent turns. `export_snapshot` returns the current in-memory draft, including when discussion is paused.
+
+## Session control and typed patches
+
+Both builders recognize clear pause and stop requests before running discovery.
+They also accept an optional `control_intent` callback for host-specific
+recognition. See the [Session Control Event contract](docs/ARCHITECTURE.md#3a3-session-control-event-interface).
+
+The builders use the M1.2 typed validator by default when `validate` is omitted.
+Return an `{"operations": [...]}` envelope from extraction, or supply that
+envelope as `Proposal.patch` in B. An empty operations list is valid. Use the
+current user message ID and prior committed message IDs as evidence. The
+validator records per-operation errors, and the reviewer and planner receive
+the validated preview. The conversation router and test doubles can continue
+to inject a validator.

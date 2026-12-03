@@ -2,17 +2,20 @@
 
 from collections.abc import Callable
 
+from .domain import RequirementItem
 from .state import (
     Action,
     DiscoveryGraphState,
     Message,
     Preview,
     Proposal,
+    QuestionEvent,
     Recommendation,
     Review,
     Session,
     Snapshot,
     Status,
+    TargetRef,
     TurnOutcome,
 )
 
@@ -32,6 +35,13 @@ def check_action(action: Action) -> None:
         or action.question not in action.reply
     ):
         raise ValueError("The recorded question must appear in the reply")
+    if action.target is not None and (
+        not isinstance(action.target, TargetRef)
+        or action.target.kind not in ("item", "add_op")
+        or not isinstance(action.target.id, str)
+        or not action.target.id.strip()
+    ):
+        raise ValueError("Invalid action target")
 
 
 def propose_direct(
@@ -75,7 +85,8 @@ def review_discovery(
         result = review(state)
         if (
             not isinstance(result, Review)
-            or result.verdict not in ("continue", "converged", "blocked", "inconclusive")
+            or result.verdict
+            not in ("continue", "converged", "blocked", "inconclusive")
             or not isinstance(result.summary, str)
             or not result.summary.strip()
         ):
@@ -93,6 +104,14 @@ def plan_and_reply(
         check_action(action)
         if state["review"].verdict == "converged" and action.question is not None:
             raise ValueError("A convergence summary cannot ask a substantive question")
+        if action.target is not None and (
+            action.target.kind != "item"
+            or not any(
+                isinstance(item, RequirementItem) and item.id == action.target.id
+                for item in state["preview"].items
+            )
+        ):
+            raise ValueError("Action target must exist in the reviewed preview")
     except EXPECTED_FAILURES as error:
         return inconclusive(f"plan: {type(error).__name__}")
     return {"action": action}
@@ -103,8 +122,8 @@ def inconclusive(error: str) -> DiscoveryGraphState:
 
 
 def pause_reply(state: DiscoveryGraphState) -> DiscoveryGraphState:
-    command = state["command"]
-    if command == "budget_stop":
+    event = state["control_event"]
+    if event is not None and event.kind == "budget_stop":
         return {"action": Action("The experiment reached its interaction budget.")}
     return {"action": Action("Discussion paused. The draft can still be exported.")}
 
@@ -115,8 +134,16 @@ def blocked_reply(state: DiscoveryGraphState) -> DiscoveryGraphState:
 
 def fallback(state: DiscoveryGraphState) -> DiscoveryGraphState:
     if "preview" in state:
-        return {"action": Action("The next discussion step is uncertain. The draft can still be exported.")}
-    return {"action": Action("Your message was kept. The draft could not be updated this turn.")}
+        return {
+            "action": Action(
+                "The next discussion step is uncertain. The draft can still be exported."
+            )
+        }
+    return {
+        "action": Action(
+            "Your message was kept. The draft could not be updated this turn."
+        )
+    }
 
 
 def commit_turn(
@@ -128,6 +155,7 @@ def commit_turn(
     review = state.get("review")
     user_message = state["user_message"]
     turn_id = state["turn_id"]
+    event = state.get("control_event")
     changed = preview.items != base.items
     revision = base.revision + int(changed)
 
@@ -140,26 +168,92 @@ def commit_turn(
         reply += "\n\nPlease confirm this draft, or continue the discussion."
     elif review and review.verdict in ("blocked", "inconclusive"):
         status = "paused"
-    elif state["command"] != "message" or "error" in state:
+    elif event is not None or "error" in state:
         status = "paused"
-        if state["command"] == "budget_stop" and base.status == "completed":
+        if (
+            event is not None
+            and event.kind == "budget_stop"
+            and base.status == "completed"
+        ):
             status = "completed"
 
     if changed:
-        items = "\n".join(f"- {item}" for item in preview.items) or "- (empty)"
+        items = (
+            "\n".join(
+                f"- {item.content if isinstance(item, RequirementItem) else item}"
+                for item in preview.items
+            )
+            or "- (empty)"
+        )
         reply += f"\n\nSaved draft (revision {revision}):\n{items}"
 
     messages = base.messages + ((user_message,) if user_message else ())
-    messages += (Message(f"{turn_id}:assistant", "assistant", reply),)
+    assistant_message = Message(
+        f"{turn_id}:assistant",
+        "assistant",
+        reply,
+        turn_id,
+        len(messages) + 1,
+        is_control=event is not None,
+    )
+    messages += (assistant_message,)
     questions = base.questions
+    question_events = base.question_events
+    target_id = None
+    action_warning = None
+    target = action.target
+    if target is not None:
+        if target.kind == "item" and any(
+            isinstance(item, RequirementItem) and item.id == target.id
+            for item in preview.items
+        ):
+            target_id = target.id
+        elif target.kind == "add_op":
+            target_id = next(
+                (
+                    op.item_id
+                    for op in preview.applied_operations
+                    if op.op_id == target.id and op.kind == "add"
+                ),
+                None,
+            )
+        if target_id is None:
+            action_warning = "invalid_action_target"
     if action.question is not None:
         questions += (action.question,)
+        question_events += (
+            QuestionEvent(
+                f"{turn_id}:question",
+                turn_id,
+                messages[-1].id,
+                action.question,
+                target_id,
+            ),
+        )
 
-    snapshot = Snapshot(preview.items, revision, messages, questions, status, recommendation)
-    outcome = TurnOutcome(
-        snapshot, reply, review, preview.rejected_operations, state.get("error")
+    snapshot = Snapshot(
+        preview.items,
+        revision,
+        messages,
+        questions,
+        status,
+        recommendation,
+        question_events,
     )
-    sessions[state["session_id"]] = Session(snapshot, outcome)
+    outcome = TurnOutcome(
+        snapshot,
+        reply,
+        review,
+        preview.rejected_operations,
+        state.get("error"),
+        event,
+        preview.applied_operations,
+        action_warning,
+    )
+    session = sessions.get(state["session_id"], Session())
+    sessions[state["session_id"]] = Session(
+        snapshot, outcome, event or session.last_control_event
+    )
     return {"committed_outcome": outcome}
 
 

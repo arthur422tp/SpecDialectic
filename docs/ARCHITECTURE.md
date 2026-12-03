@@ -152,6 +152,31 @@ stateDiagram-v2
 
 Every turn terminates at END; CLI waits externally and invokes same graph on next user input. No fixed number of user turns. Experiment reply cap is separate from product policy. Explicit confirmation references latest committed review outcome (turn ID and resulting draft revision) and may not contain new requirements; ordinary message, even if revision unchanged, invalidates previous recommendation. A new message must be reviewed before a new completion. If a user explicitly confirms without new content, service records completion without calling a model; stale or absent recommendations cannot be confirmed. Allow draft export at any time, including paused, incomplete or failed review; never mark this as completion. User can request resume even after completion. These are session-control labels, not formal RD readiness, version submission or human approval workflow.
 
+### 3A.3 Session Control Event interface
+
+Both graphs receive an optional `SessionControlEvent` before routing out of
+`load_context`. The turn service constructs the event. An extraction, planning,
+or review result cannot emit an application control event.
+
+| Kind | Source | Effect |
+|---|---|---|
+| `pause`, `stop` | `command` or `user_message` | Commit a paused turn, clear the active recommendation, and bypass discovery nodes |
+| `budget_stop` | `experiment` | End interaction without creating completion |
+| `confirm` | `command` | Outside the graph, validate the latest recommendation's reviewed turn ID and draft revision before completing |
+| `resume` | `command` | Outside the graph, clear the recommendation and return to exploring |
+| `export` | `command` | Reserved for a future command adapter. The current snapshot read is side-effect-free |
+
+Natural-language pause and stop record the original user message and its
+`message_id`. The current recognizer matches explicit standalone requests in
+English or Chinese. It leaves ambiguous, quoted and mixed-content messages on
+the ordinary discovery path. A host can inject
+`control_intent(text) -> "pause" | "stop" | None` to broaden recognition. Keep
+the classifier independent from the draft and restrict its result to these two
+user intents. The turn service retains authority over commands, budget stops
+and confirmation binding. Control events cannot supply human evidence for
+typed requirement changes. The in-memory session retains the latest control
+event and the latest committed turn outcome.
+
 ## 4. Optional experiments (C / D)
 
 ### 4.1 C — Explicit eligibility filtering

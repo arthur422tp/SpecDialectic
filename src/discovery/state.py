@@ -3,6 +3,9 @@
 from dataclasses import dataclass
 from typing import Literal, TypedDict
 
+from .control import SessionControlEvent
+from .domain import AppliedOperation, RejectedOperation, RequirementItem
+
 Status = Literal["exploring", "awaiting_confirmation", "paused", "completed"]
 Verdict = Literal["continue", "converged", "blocked", "inconclusive"]
 TurnCommand = Literal["message", "pause", "stop", "budget_stop"]
@@ -13,12 +16,31 @@ class Message:
     id: str
     role: Literal["user", "assistant"]
     text: str
+    turn_id: str = ""
+    sequence: int = 0
+    is_control: bool = False
+
+
+@dataclass(frozen=True)
+class TargetRef:
+    kind: Literal["item", "add_op"]
+    id: str
+
+
+@dataclass(frozen=True)
+class QuestionEvent:
+    id: str
+    turn_id: str
+    message_id: str
+    text: str
+    target_item_id: str | None
 
 
 @dataclass(frozen=True)
 class Action:
     reply: str
     question: str | None = None
+    target: TargetRef | None = None
 
 
 @dataclass(frozen=True)
@@ -31,8 +53,9 @@ class Proposal:
 class Preview:
     """Validated draft and rejected operations returned by the injected validator."""
 
-    items: tuple[str, ...]
-    rejected_operations: tuple[str, ...] = ()
+    items: tuple[RequirementItem | str, ...]
+    rejected_operations: tuple[RejectedOperation | str, ...] = ()
+    applied_operations: tuple[AppliedOperation, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -49,12 +72,13 @@ class Recommendation:
 
 @dataclass(frozen=True)
 class Snapshot:
-    items: tuple[str, ...] = ()
+    items: tuple[RequirementItem | str, ...] = ()
     revision: int = 0
     messages: tuple[Message, ...] = ()
     questions: tuple[str, ...] = ()
     status: Status = "exploring"
     recommendation: Recommendation | None = None
+    question_events: tuple[QuestionEvent, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -62,20 +86,24 @@ class TurnOutcome:
     snapshot: Snapshot
     response: str
     review: Review | None
-    rejected_operations: tuple[str, ...]
+    rejected_operations: tuple[RejectedOperation | str, ...]
     error: str | None
+    control_event: SessionControlEvent | None = None
+    applied_operations: tuple[AppliedOperation, ...] = ()
+    action_warning: str | None = None
 
 
 @dataclass(frozen=True)
 class Session:
     snapshot: Snapshot = Snapshot()
     latest_outcome: TurnOutcome | None = None
+    last_control_event: SessionControlEvent | None = None
 
 
 class DiscoveryGraphState(TypedDict, total=False):
     session_id: str
     turn_id: str
-    command: TurnCommand
+    control_event: SessionControlEvent | None
     user_message: Message | None
     base: Snapshot
     previous_outcome: TurnOutcome | None

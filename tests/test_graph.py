@@ -11,7 +11,9 @@ def fail(_):
 class GraphTests(TestCase):
     def test_b_commits_only_validated_changes_and_records_actual_question(self):
         graph = build_b(
-            propose=lambda _: Proposal(("keep", "drop"), Action("Which team?", "Which team?")),
+            propose=lambda _: Proposal(
+                ("keep", "drop"), Action("Which team?", "Which team?")
+            ),
             validate=lambda _: Preview(("keep",), ("drop",)),
         )
 
@@ -49,7 +51,10 @@ class GraphTests(TestCase):
 
     def test_malformed_review_and_reply_fall_back_safely(self):
         for review, plan in (
-            (lambda _: Review("converged", None), lambda _: self.fail("Unexpected plan")),
+            (
+                lambda _: Review("converged", None),
+                lambda _: self.fail("Unexpected plan"),
+            ),
             (lambda _: Review("converged", "Ready"), lambda _: Action(None)),
         ):
             with self.subTest(review=review):
@@ -67,7 +72,9 @@ class GraphTests(TestCase):
         def unexpected(_):
             self.fail("Review and validation must be skipped after extraction failure")
 
-        graph = build_br(extract=fail, validate=unexpected, review=unexpected, plan=unexpected)
+        graph = build_br(
+            extract=fail, validate=unexpected, review=unexpected, plan=unexpected
+        )
         result = graph.turn("session", "Keep my message")
 
         self.assertEqual(result.snapshot.messages[0].text, "Keep my message")
@@ -94,7 +101,9 @@ class GraphTests(TestCase):
         self.assertEqual(result.snapshot.revision, previous.revision)
         self.assertIsNone(result.review)
         self.assertIsNone(result.snapshot.recommendation)
-        self.assertIn("New input", [message.text for message in result.snapshot.messages])
+        self.assertIn(
+            "New input", [message.text for message in result.snapshot.messages]
+        )
 
     def test_continue_uses_review_and_preview(self):
         graph = build_br(
@@ -116,7 +125,9 @@ class GraphTests(TestCase):
                 graph = build_br(
                     extract=lambda _: ("dashboard",),
                     validate=lambda state: Preview(state["raw_patch"]),
-                    review=fail if verdict == "timeout" else lambda _: Review(verdict, "Need API access"),
+                    review=fail
+                    if verdict == "timeout"
+                    else lambda _: Review(verdict, "Need API access"),
                     plan=lambda _: self.fail("Planner must be skipped"),
                 )
                 result = graph.turn("session", "Dashboard")
@@ -152,14 +163,18 @@ class GraphTests(TestCase):
         self.assertEqual(latest.status, "awaiting_confirmation")
         with self.assertRaises(ValueError):
             graph.confirm("session", first.recommendation)
-        self.assertEqual(graph.confirm("session", latest.recommendation).status, "completed")
+        self.assertEqual(
+            graph.confirm("session", latest.recommendation).status, "completed"
+        )
         self.assertEqual(graph.resume("session").status, "exploring")
 
     def test_pause_and_budget_stop_skip_model_calls_and_allow_snapshot(self):
         def unexpected(_):
             self.fail("Stop must skip model calls")
 
-        graph = build_br(extract=unexpected, validate=unexpected, review=unexpected, plan=unexpected)
+        graph = build_br(
+            extract=unexpected, validate=unexpected, review=unexpected, plan=unexpected
+        )
         for command in ("pause", "stop", "budget_stop"):
             with self.subTest(command=command):
                 result = graph.turn("session", command=command)
