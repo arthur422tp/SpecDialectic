@@ -35,7 +35,7 @@ class ModelDiscoveryTests(unittest.TestCase):
         def model(instruction, context):
             context = json.loads(context)
             if "Independently evaluate" in instruction:
-                return '{"verdict":"blocked","summary":"RD must verify access."}'
+                return '{"verdict":"blocked","rationale":"RD must verify access.","findings":[]}'
             evidence = [context["current_message"]["id"]]
             self.assertIn("verification_evidence_ids must be empty for unverified", instruction)
             return json.dumps({"operations": [
@@ -54,14 +54,35 @@ class ModelDiscoveryTests(unittest.TestCase):
 
         result = build_model_br(model).turn("demo", "RD still needs to verify order data access.")
         self.assertEqual([op.reason for op in result.rejected_operations], ["invalid_status"])
+        self.assertEqual(result.rejected_operations[0].detail, "verification_evidence_mismatch")
         (item,) = result.snapshot.items
         self.assertEqual((item.verification, item.verification_owner), ("unverified", "rd"))
         self.assertEqual(item.evidence_ids, (result.snapshot.messages[0].id,))
         self.assertEqual(item.verification_evidence_ids, ())
 
+    def test_direct_proposal_prompt_explains_category_and_stance_binding(self):
+        def model(instruction, context):
+            self.assertIn("requirement, constraint, and decision items need a stance", instruction)
+            message_id = json.loads(context)["current_message"]["id"]
+            return json.dumps({
+                "patch": {"operations": [{
+                    "op": "add_item", "op_id": "goal", "item": {
+                        "category": "requirement", "stance": "adopted",
+                        "content": "Show the daily order count", "source": "human",
+                        "evidence_ids": [message_id], "stance_evidence_ids": [message_id],
+                    },
+                }]},
+                "action": {"mode": "answer", "reply": "The report will show the daily order count."},
+            })
+
+        result = build_model_b(model).turn("demo", "We agreed to show the daily order count.")
+        self.assertEqual(result.rejected_operations, ())
+        self.assertEqual(result.snapshot.items[0].stance, "adopted")
+
     def test_b_direct_proposal_keeps_valid_operation(self):
         def proposal(context):
             return {"patch": extract(context), "action": {
+                "mode": "clarify",
                 "reply": "Who uses the report?", "question": "Who uses the report?",
                 "target": {"kind": "add_op", "id": "goal"},
             }}
@@ -72,11 +93,13 @@ class ModelDiscoveryTests(unittest.TestCase):
         self.assertEqual(result.rejected_operations[0].op_id, "bad")
         self.assertEqual(result.snapshot.question_events[0].target_item_id,
                          result.snapshot.items[0].id)
+        self.assertEqual(result.action.mode, "clarify")
+        self.assertEqual(result.action.target.id, result.snapshot.items[0].id)
 
     def test_br_reviews_validated_preview_and_requires_confirmation(self):
         model = ScriptedModel(
-            extract, {"verdict": "converged", "summary": "RD owns the unknown."},
-            {"reply": "Track daily orders. RD will check the source."},
+            extract, {"verdict": "converged", "rationale": "RD owns the unknown.", "findings": []},
+            {"mode": "summarize", "reply": "Track daily orders. RD will check the source."},
         )
         graph = build_model_br(model)
         result = graph.turn("demo", "Track daily orders")
@@ -89,8 +112,8 @@ class ModelDiscoveryTests(unittest.TestCase):
 
     def test_br_four_attempt_cap_keeps_preview_on_planner_failure(self):
         model = ScriptedModel(
-            TimeoutError(), extract, {"verdict": "converged", "summary": "Ready for review."},
-            {"reply": "Who uses it?", "question": "Who uses it?"},
+            TimeoutError(), extract, {"verdict": "converged", "rationale": "Ready for review.", "findings": []},
+            {"mode": "summarize", "reply": "Who uses it?", "question": "Who uses it?"},
         )
         result = build_model_br(model).turn("demo", "Track daily orders")
         self.assertEqual([a.stage for a in result.model_attempts],
@@ -102,8 +125,8 @@ class ModelDiscoveryTests(unittest.TestCase):
 
     def test_control_uses_no_model_and_retry_budget_resets_per_turn(self):
         model = ScriptedModel(
-            {}, {"operations": []}, {"verdict": "blocked", "summary": "RD must verify access."},
-            {}, {"operations": []}, {"verdict": "blocked", "summary": "Access remains unknown."},
+            {}, {"operations": []}, {"verdict": "blocked", "rationale": "RD must verify access.", "findings": []},
+            {}, {"operations": []}, {"verdict": "blocked", "rationale": "Access remains unknown.", "findings": []},
         )
         graph = build_model_br(model)
         self.assertEqual(graph.turn("demo", command="pause").model_attempts, ())
@@ -118,6 +141,114 @@ class ModelDiscoveryTests(unittest.TestCase):
         self.assertEqual([a.stage for a in result.model_attempts], ["extract", "review", "review"])
         self.assertEqual(len(result.snapshot.items), 1)
         self.assertEqual(result.review.verdict, "inconclusive")
+        self.assertIsNone(result.snapshot.recommendation)
+
+    def test_br_rejects_unknown_finding_reference_and_recovers_on_retry(self):
+        def review(context, valid=False):
+            return {
+                "verdict": "continue", "rationale": "The audience affects scope.",
+                "findings": [{
+                    "description": "The report audience is unknown.", "owner": "pm",
+                    "user_actionable": True, "decision_impact": "Who needs the report.",
+                    "evidence_ids": [context["current_message"]["id"] if valid else "another-session"],
+                    "item_ids": [context["preview"][0]["id"]], "suggested_mode": "clarify",
+                }],
+            }
+
+        model = ScriptedModel(
+            extract, review, lambda state: review(state, valid=True),
+            {"mode": "clarify", "reply": "Who uses the report?", "question": "Who uses the report?"},
+        )
+        result = build_model_br(model).turn("demo", "Track daily orders")
+        self.assertEqual(result.model_attempts[1].error_detail, "unknown_finding_evidence")
+        self.assertEqual(len(result.model_attempts), 4)
+        self.assertTrue(result.review.findings[0].user_actionable)
+        self.assertEqual(model.contexts[-1]["review"]["findings"][0]["owner"], "pm")
+        self.assertEqual(result.action.mode, "clarify")
+        self.assertEqual(len(result.snapshot.question_events), 1)
+
+    def test_br_cannot_ask_again_when_only_draft_entry_is_missing(self):
+        def review(context):
+            return {
+                "verdict": "converged", "rationale": "The requester already stated the goal.",
+                "findings": [{
+                    "description": "The draft omitted the daily order count goal.", "owner": "unknown",
+                    "user_actionable": False, "decision_impact": "The draft should preserve the goal.",
+                    "evidence_ids": [context["current_message"]["id"]],
+                    "item_ids": [], "suggested_mode": "summarize",
+                }],
+            }
+
+        model = ScriptedModel(
+            {"operations": []}, review,
+            {"mode": "summarize", "reply": "Do you want daily order counts?", "question": "Do you want daily order counts?"},
+            {"mode": "summarize", "reply": "You already chose daily order counts. RD should verify access."},
+        )
+        result = build_model_br(model).turn("demo", "We chose daily order counts. RD will verify access.")
+        self.assertEqual(result.model_attempts[2].error_detail, "question_in_convergence_summary")
+        self.assertTrue(result.review.findings)
+        self.assertEqual(result.snapshot.question_events, ())
+        self.assertEqual(result.action.mode, "summarize")
+
+    def test_br_rejects_continue_without_actionable_finding(self):
+        review = {"verdict": "continue", "rationale": "The draft has a blank field.", "findings": []}
+        model = ScriptedModel(
+            {"operations": []},
+            review, review,
+        )
+        result = build_model_br(model).turn("demo", "I have settled the scope.")
+        self.assertEqual(result.model_attempts[-1].error_detail, "continue_without_actionable_finding")
+        self.assertEqual(result.review.verdict, "inconclusive")
+        self.assertIsNone(result.snapshot.recommendation)
+
+    def test_br_does_not_ask_about_a_nonactionable_item_when_another_item_is_actionable(self):
+        def review(context):
+            evidence = [context["current_message"]["id"]]
+            known, undecided = context["preview"]
+            return {
+                "verdict": "continue", "rationale": "The delivery method is still open.",
+                "findings": [
+                    {"description": "The goal is already known.", "owner": "unknown",
+                     "user_actionable": False, "decision_impact": "No requester decision.",
+                     "evidence_ids": evidence, "item_ids": [known["id"]], "suggested_mode": None},
+                    {"description": "Delivery is still open.", "owner": "pm",
+                     "user_actionable": True, "decision_impact": "Choose delivery.",
+                     "evidence_ids": evidence, "item_ids": [undecided["id"]], "suggested_mode": "compare"},
+                ],
+            }
+
+        def plan(index, question):
+            return lambda context: {
+                "mode": "clarify", "reply": question, "question": question,
+                "target": {"kind": "item", "id": context["preview"][index]["id"]},
+            }
+
+        def patch_with_open_question(context):
+            return {"operations": [extract(context)["operations"][0], {
+                "op": "add_item", "op_id": "delivery", "item": {
+                    "category": "open_question", "content": "How to deliver the report?",
+                    "source": "human", "evidence_ids": [context["current_message"]["id"]],
+                },
+            }]}
+
+        model = ScriptedModel(
+            patch_with_open_question, review,
+            plan(0, "Do you want daily order counts?"), plan(1, "How will you use the report?"),
+        )
+        result = build_model_br(model).turn("demo", "We need daily order counts but haven't chosen how to get them.")
+        self.assertEqual(result.model_attempts[2].error_detail, "question_without_actionable_finding")
+        self.assertEqual(len(result.model_attempts), 4)
+        self.assertEqual(result.snapshot.questions, ("How will you use the report?",))
+        self.assertEqual(result.action.target.id, result.snapshot.items[1].id)
+
+    def test_stop_mode_pauses_without_a_question_or_completion(self):
+        model = ScriptedModel(
+            {"patch": {"operations": []}, "action": {"mode": "stop", "reply": "We can stop here."}},
+        )
+        result = build_model_b(model).turn("demo", "That is all the context for now.")
+        self.assertEqual(result.action.mode, "stop")
+        self.assertEqual(result.snapshot.status, "paused")
+        self.assertEqual(result.snapshot.question_events, ())
         self.assertIsNone(result.snapshot.recommendation)
 
 

@@ -54,6 +54,10 @@ class DirectProposal:
 
 B single structured proposal; B+R extract call returns patch only, planner returns DiscussionAction after review of validated preview. `question` if provided must be the actual main question in reply, not unused candidate. Server resolves add_op to surviving stable item ID; invalid target cleared in B, excluded in C; B+R planner uses only preview references. B+R invalid plan target or mismatch → safe response, no completion claim unless a valid reviewed summary is rendered. Schema cannot fully prove semantic reply consistency. Save state claims only from deterministic committed renderer. Prompt and output field ordering fixed per run.
 
+Model-backed B and B+R require `mode` in the selected action. The trace records
+that mode and the resolved item target after commit. STOP pauses the session and
+carries no substantive question. A keeps its conversation-only output format.
+
 ### 2.3 Direct policy
 
 A/B use the same core thinking-partner instructions: answer explicit request first, assess consequential next step, avoid unjustified repeat, distinguish unsupported facts from adoption, allow stop/defer and non-question discussion. B additionally reads state and emits patch. No C filters or extra critic calls in B. A should be competent at stopping and decision-guided discovery without typed state; do not make A/B artificially weaker than B+R.
@@ -92,7 +96,7 @@ class DiscoveryFinding:
     decision_impact: str  # concrete decision or next action affected
     evidence_ids: tuple[str, ...]
     item_ids: tuple[str, ...]
-    suggested_mode: str | None
+    suggested_mode: DiscussionMode | None
 
 class DiscoveryReview:
     verdict: Literal["continue", "converged", "blocked", "inconclusive"]
@@ -101,6 +105,14 @@ class DiscoveryReview:
 ```
 
 Server records turn/preview identity and reviewed revision, validates references and enums. Reviewer references are explanatory, not new human evidence. `user_actionable` may include understanding a tradeoff or selecting a preference, not confirming inaccessible external facts. Evidence IDs do not prove semantic support. Avoid invented owner when unknown; use UNKNOWN and explain. Findings do not become domain items automatically. If verdict CONTINUE lacks a credible user-actionable finding or explanation, treat malformed/inconclusive rather than blindly asking. BLOCKED means no safe useful progress/recommendation without essential external prerequisite. CONVERGED may include outstanding RD-owned investigations with clear handoff next step. Do not label missing external fact verified.
+
+The model-backed path requires at least one cited conversation message for
+each finding. Empty item references are valid when the finding concerns
+something absent from the preview. CONTINUE requires an actionable finding.
+If a planned question targets an item, the item must appear in an actionable
+finding. Mark facts already supplied by the requester as non-actionable when
+the gap is in the saved draft. The Planner can acknowledge the omitted fact
+from the transcript and explain the next step without claiming it was saved.
 
 ### 5.2 Routing and stopping
 

@@ -9,13 +9,18 @@ from time import monotonic
 from typing import Literal, TypeVar
 from urllib.parse import urlsplit
 
+from pydantic import Field, ValidationError
+
 from .control import ControlIntent, recognize_control
-from .domain import DomainType, RequirementPatch, Text
+from .domain import DomainType, RequirementItem, RequirementPatch, Text
 from .graph import DiscoveryGraph, build_a, build_b, build_br
-from .nodes import check_action, check_reviewed_action
+from .nodes import ActionValidationError, check_action, check_reviewed_action
 from .state import (
     Action,
+    DiscoveryFinding,
     DiscoveryGraphState,
+    DiscussionMode,
+    FindingOwner,
     ModelAttempt,
     ModelStage,
     Proposal,
@@ -37,6 +42,19 @@ class ModelHTTPError(OSError):
         self.status = status
 
 
+class ModelResponseError(ValueError):
+    """The provider response was unusable for a named reason."""
+
+
+def error_detail(error: Exception) -> str | None:
+    if isinstance(error, ValidationError):
+        errors = error.errors(include_input=False, include_context=False, include_url=False)
+        return "schema:" + ",".join(sorted({entry["type"] for entry in errors}))
+    if isinstance(error, (ActionValidationError, ModelResponseError)):
+        return str(error)
+    return None
+
+
 ModelCall = Callable[[str, str], str | ModelResponse]
 Output = TypeVar("Output")
 MAX_ATTEMPTS = 4
@@ -51,6 +69,11 @@ PATCH = """Record only new information or evidence-backed changes. Cite supplied
 exactly. Human evidence must come from the requester. Preserve phrasing and reasons
 where they matter. Use existing item IDs for revisions. Assign a unique op_id to
 each operation; the server assigns item IDs. Use an empty list when nothing changes.
+
+The requirement, constraint, and decision items need a stance: use exploring
+or proposed for an unsettled choice, and adopted or rejected only with explicit
+requester evidence in stance_evidence_ids. Leave stance_evidence_ids empty for
+other stances. All other item categories use stance "not_applicable".
 
 For a pending check, write an open_question with verification "unverified" and
 verification_owner "pm", "rd", "external", or "unknown" as supported by the discussion.
@@ -77,19 +100,40 @@ to confirm or correct the summary without implying approval."""
 B_TARGET = """Use a target only when grounded; its kind is item for an existing
 item ID, or add_op for the op_id of an addition in a direct B proposal."""
 
+ACTION_MODE = """Set mode to the primary discussion action: explore motivation,
+clarify an answerable uncertainty, compare alternatives, resolve_conflict between
+choices, answer the request, summarize a decision, defer a check to its owner, or
+stop without a follow-up question."""
+
 REVIEW = """Independently evaluate the validated preview and transcript. Consider
 whether another discussion action can meaningfully advance a decision the requester
-can influence. Return continue if so, blocked for an external impediment that prevents
-meaningful progress, converged if there is no worthwhile further requester action
-and the draft can be summarized for confirmation, or inconclusive if evidence is
-insufficient for a reliable judgment. Explain why in summary and list grounded
-observations in findings. A convergence recommendation is provisional."""
+can influence. Return continue only with at least one user-actionable finding.
+Return blocked if an external impediment prevents useful progress or a useful
+next-step recommendation. Return converged if no worthwhile requester action
+remains and the draft can support a useful next step, including an outstanding
+RD check. Return inconclusive if the evidence is insufficient for reliable judgment.
+
+A fact already stated by the requester but missing from the validated preview is
+a draft-recording gap. Cite the original message, set user_actionable to false
+for that gap, and avoid asking the requester to repeat the fact. Also mark checks
+the requester cannot perform as non-actionable for them. Only mark an action
+user_actionable if it could advance a decision through new information,
+understanding, or a choice. Cite actual message IDs and only item IDs in the
+validated preview; use an empty item_ids list for a gap with no saved item.
+State the responsible owner, affected decision or next action, and a suggested
+mode where useful. Write a brief rationale without internal IDs. A convergence
+recommendation is provisional."""
 
 PLAN = """Follow the review using only the validated preview and transcript. Use only
-item targets from the preview. For converged, give a summary without a question or
-an approval/confirmation instruction; the application appends confirmation controls.
-Include the original goal, the current choice and any recorded rationale, relevant
-remaining unknowns, owners, and next action. Never invent a missing rationale."""
+item targets from the preview. For questions, use a user-actionable finding and
+only a target listed by that finding, or no target if no item exists yet. Do not
+ask for a fact already in the transcript. If the draft omitted an existing fact,
+acknowledge it from the conversation and disclose the omission when relevant
+without claiming to save it. Defer external checks to the responsible owner.
+For converged, use summarize without a question or an approval/confirmation
+instruction; the application appends confirmation controls. Include the original
+goal, current choice and recorded rationale, remaining unknowns, owners and next
+action. Never invent a missing rationale."""
 
 
 class PatchEnvelope(DomainType):
@@ -103,13 +147,14 @@ class TargetOutput(DomainType):
 
 
 class ActionOutput(DomainType):
+    mode: DiscussionMode
     reply: Text
     question: Text | None = None
     target: TargetOutput | None = None
 
     def to_action(self) -> Action:
         target = TargetRef(**self.target.model_dump()) if self.target else None
-        action = Action(self.reply, self.question, target)
+        action = Action(self.reply, self.question, target, self.mode)
         check_action(action)
         return action
 
@@ -124,10 +169,20 @@ class ChatOutput(DomainType):
     question: Text | None = None
 
 
+class FindingOutput(DomainType):
+    description: Text
+    owner: FindingOwner
+    user_actionable: bool = Field(strict=True)
+    decision_impact: Text
+    evidence_ids: tuple[Text, ...] = Field(min_length=1)
+    item_ids: tuple[Text, ...]
+    suggested_mode: DiscussionMode | None
+
+
 class ReviewOutput(DomainType):
     verdict: Verdict
-    summary: Text
-    findings: tuple[Text, ...] = ()
+    rationale: Text
+    findings: tuple[FindingOutput, ...]
 
 
 def context_for(state: DiscoveryGraphState) -> str:
@@ -146,7 +201,9 @@ def context_for(state: DiscoveryGraphState) -> str:
             op.model_dump(mode="json") for op in preview.rejected_operations
         ]
     if "review" in state:
-        context["review"] = asdict(state["review"])
+        review = asdict(state["review"])
+        review["rationale"] = review.pop("summary")
+        context["review"] = review
     return json.dumps(context, ensure_ascii=False)
 
 
@@ -184,6 +241,7 @@ def model_step(
             started = monotonic()
             response = None
             error_type = None
+            detail = None
             http_status = None
             try:
                 raw = model(request, context)
@@ -191,6 +249,7 @@ def model_step(
                 result = parse(response.text, state)
             except (OSError, ValueError, TypeError) as error:
                 error_type = type(error).__name__
+                detail = error_detail(error)
                 if isinstance(error, ModelHTTPError):
                     http_status = error.status
                 if index == remaining - 1:
@@ -203,6 +262,7 @@ def model_step(
                     response.input_tokens if response else None,
                     response.output_tokens if response else None,
                     http_status,
+                    detail,
                 ))
         raise AssertionError("Unreachable after one retry")
 
@@ -225,13 +285,31 @@ def parse_patch(raw: str, _: DiscoveryGraphState) -> dict:
     return PatchEnvelope.model_validate_json(raw).model_dump()
 
 
-def parse_review(raw: str, _: DiscoveryGraphState) -> Review:
-    return Review(**ReviewOutput.model_validate_json(raw).model_dump())
+def parse_review(raw: str, state: DiscoveryGraphState) -> Review:
+    output = ReviewOutput.model_validate_json(raw)
+    message_ids = {
+        message.id for message in (*state["base"].messages, state["user_message"])
+        if message is not None and not message.is_control
+    }
+    item_ids = {item.id for item in state["preview"].items if isinstance(item, RequirementItem)}
+    for finding in output.findings:
+        if not message_ids.issuperset(finding.evidence_ids):
+            raise ModelResponseError("unknown_finding_evidence")
+        if not item_ids.issuperset(finding.item_ids):
+            raise ModelResponseError("unknown_finding_item")
+    if output.verdict == "continue" and not any(finding.user_actionable for finding in output.findings):
+        raise ModelResponseError("continue_without_actionable_finding")
+    return Review(
+        output.verdict, output.rationale,
+        tuple(DiscoveryFinding(**finding.model_dump()) for finding in output.findings),
+    )
 
 
 def parse_action(raw: str, state: DiscoveryGraphState) -> Action:
     action = ActionOutput.model_validate_json(raw).to_action()
     check_reviewed_action(action, state["review"], state["preview"])
+    if state["review"].verdict == "converged" and action.mode != "summarize":
+        raise ActionValidationError("convergence_requires_summary")
     return action
 
 
@@ -252,7 +330,7 @@ def build_model_b(
 ) -> DiscoveryGraph:
     return build_b(
         propose=model_step(
-            model, "propose", f"{PATCH}\n\n{DISCUSS}\n\n{NATURAL_STOP}\n\n{B_TARGET}",
+            model, "propose", f"{PATCH}\n\n{DISCUSS}\n\n{ACTION_MODE}\n\n{NATURAL_STOP}\n\n{B_TARGET}",
             ProposalOutput, parse_proposal,
         ),
         control_intent=control_intent,
@@ -265,7 +343,9 @@ def build_model_br(
     return build_br(
         extract=model_step(model, "extract", PATCH, PatchEnvelope, parse_patch),
         review=model_step(model, "review", REVIEW, ReviewOutput, parse_review),
-        plan=model_step(model, "plan", f"{DISCUSS}\n\n{PLAN}", ActionOutput, parse_action),
+        plan=model_step(
+            model, "plan", f"{DISCUSS}\n\n{ACTION_MODE}\n\n{PLAN}", ActionOutput, parse_action,
+        ),
         control_intent=control_intent,
     )
 
@@ -321,11 +401,20 @@ class ChatCompletionsModel:
                 data = json.loads(response.read())
             choice = data["choices"][0]
             message = choice["message"]
-            if choice["finish_reason"] != "stop" or message.get("refusal"):
-                raise ValueError("Model response did not complete")
+            if message.get("refusal"):
+                raise ModelResponseError("provider_refusal")
+            finish_reason = choice["finish_reason"]
+            if finish_reason != "stop":
+                code = {
+                    "length": "provider_output_limit",
+                    "content_filter": "provider_content_filter",
+                    "tool_calls": "unexpected_tool_call",
+                    "function_call": "unexpected_tool_call",
+                }.get(finish_reason, "provider_incomplete_response")
+                raise ModelResponseError(code)
             content = message["content"]
             if not isinstance(content, str):
-                raise ValueError("Missing model response content")
+                raise ModelResponseError("missing_provider_content")
             usage = data.get("usage") or {}
             if not isinstance(usage, dict):
                 usage = {}

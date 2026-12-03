@@ -5,6 +5,21 @@ from discovery.llm import build_model_a
 
 
 class BaselineTests(unittest.TestCase):
+    def test_failed_reply_attempts_record_safe_specific_validation_reason(self):
+        secret_text = "untrusted provider field should not appear in diagnostics"
+        responses = iter((
+            '{"reply":"Here is the draft.","question":"What else?"}',
+            json.dumps({"reply": "Here is the draft.", secret_text: "extra"}),
+        ))
+        graph = build_model_a(lambda *_: next(responses))
+        outcome = graph.turn("demo", "Draft a report.")
+        self.assertEqual(outcome.snapshot.status, "paused")
+        self.assertEqual(
+            [attempt.error_detail for attempt in outcome.model_attempts],
+            ["question_missing_from_reply", "schema:extra_forbidden"],
+        )
+        self.assertNotIn(secret_text, repr(outcome.model_attempts))
+
     def test_a_receives_only_visible_conversation_and_skips_model_on_stop(self):
         contexts = []
 

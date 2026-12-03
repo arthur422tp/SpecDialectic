@@ -10,6 +10,11 @@ Status = Literal["exploring", "awaiting_confirmation", "paused", "completed"]
 Verdict = Literal["continue", "converged", "blocked", "inconclusive"]
 ModelStage = Literal["chat", "propose", "extract", "review", "plan"]
 TurnCommand = Literal["message", "pause", "stop", "budget_stop"]
+DiscussionMode = Literal[
+    "explore", "clarify", "compare", "resolve_conflict",
+    "answer", "summarize", "defer", "stop",
+]
+FindingOwner = Literal["pm", "rd", "external", "mixed", "unknown"]
 
 
 @dataclass(frozen=True)
@@ -42,6 +47,11 @@ class Action:
     reply: str
     question: str | None = None
     target: TargetRef | None = None
+    mode: DiscussionMode | None = None
+
+    def __post_init__(self):
+        if self.mode is None:
+            object.__setattr__(self, "mode", "clarify" if self.question else "answer")
 
 
 @dataclass(frozen=True)
@@ -60,10 +70,21 @@ class Preview:
 
 
 @dataclass(frozen=True)
+class DiscoveryFinding:
+    description: str
+    owner: FindingOwner
+    user_actionable: bool
+    decision_impact: str
+    evidence_ids: tuple[str, ...]
+    item_ids: tuple[str, ...]
+    suggested_mode: DiscussionMode | None
+
+
+@dataclass(frozen=True)
 class Review:
     verdict: Verdict
     summary: str
-    findings: tuple[str, ...] = ()
+    findings: tuple[DiscoveryFinding, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -74,6 +95,7 @@ class ModelAttempt:
     input_tokens: int | None = None
     output_tokens: int | None = None
     http_status: int | None = None
+    error_detail: str | None = None
 
 
 @dataclass(frozen=True)
@@ -104,6 +126,7 @@ class TurnOutcome:
     applied_operations: tuple[AppliedOperation, ...] = ()
     action_warning: str | None = None
     model_attempts: tuple[ModelAttempt, ...] = ()
+    action: Action | None = None
 
 
 @dataclass(frozen=True)

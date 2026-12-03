@@ -37,6 +37,10 @@ RESOLVED_CATEGORIES = {"decision", "requirement", "context"}
 class OperationError(ValueError):
     """An operation cannot be applied to this draft."""
 
+    def __init__(self, reason: str, detail: str | None = None):
+        super().__init__(reason)
+        self.detail = detail
+
 
 def operation_rows(raw: object) -> tuple[object, ...]:
     if isinstance(raw, RequirementPatch):
@@ -83,19 +87,19 @@ def check_fields(
         item.evidence_ids, messages, human=item.source == "human"
     )
     if (item.category in STANCE_CATEGORIES) == (item.stance == "not_applicable"):
-        raise OperationError("invalid_status")
+        raise OperationError("invalid_status", "category_stance_mismatch")
     if bool(item.stance_evidence_ids) != (item.stance in HUMAN_STANCES):
-        raise OperationError("invalid_status")
+        raise OperationError("invalid_status", "stance_evidence_mismatch")
     if (item.verification == "not_applicable") != (item.verification_owner is None):
-        raise OperationError("invalid_status")
+        raise OperationError("invalid_status", "verification_owner_mismatch")
     if bool(item.verification_evidence_ids) != (
         item.verification == "reported_verified"
     ):
-        raise OperationError("invalid_status")
+        raise OperationError("invalid_status", "verification_evidence_mismatch")
     if bool(item.decision_reason) != bool(item.decision_reason_evidence_ids):
-        raise OperationError("invalid_status")
+        raise OperationError("invalid_status", "decision_reason_evidence_mismatch")
     if item.decision_reason and item.stance not in HUMAN_STANCES:
-        raise OperationError("invalid_status")
+        raise OperationError("invalid_status", "decision_reason_stance_mismatch")
     evidence_sequence(item.decision_reason_evidence_ids, messages, human=True)
     stance_seq = evidence_sequence(item.stance_evidence_ids, messages, human=True)
     verification_seq = evidence_sequence(
@@ -148,7 +152,7 @@ def revise(
             raise OperationError("verification_owner_required")
         if old.category == "open_question" and after.category != old.category:
             if after.category not in RESOLVED_CATEGORIES:
-                raise OperationError("invalid_status")
+                raise OperationError("invalid_status", "invalid_question_resolution_category")
             if not set(after.evidence_ids).difference(old.evidence_ids):
                 raise OperationError("no_new_support")
 
@@ -243,7 +247,7 @@ def validate_domain_patch(state: DiscoveryGraphState) -> Preview:
                 raise OperationError("duplicate_item")
         except OperationError as error:
             rejected.append(
-                RejectedOperation(index=index, op_id=op_id, reason=str(error))
+                RejectedOperation(index=index, op_id=op_id, reason=str(error), detail=error.detail)
             )
         except ValidationError:
             rejected.append(

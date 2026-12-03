@@ -1,11 +1,14 @@
 """Single-turn nodes with injected proposal, validation, review and planning."""
 
 from collections.abc import Callable
+from dataclasses import replace
+from typing import get_args
 
 from .domain import RequirementItem
 from .state import (
     Action,
     DiscoveryGraphState,
+    DiscussionMode,
     Message,
     Preview,
     Proposal,
@@ -22,32 +25,47 @@ from .state import (
 EXPECTED_FAILURES = (OSError, ValueError, TypeError)
 
 
+class ActionValidationError(ValueError):
+    """A model action violated a named application rule."""
+
+
 def check_action(action: Action) -> None:
     if (
         not isinstance(action, Action)
         or not isinstance(action.reply, str)
         or not action.reply.strip()
     ):
-        raise ValueError("Missing reply")
+        raise ActionValidationError("missing_reply")
+    if action.mode not in get_args(DiscussionMode):
+        raise ActionValidationError("invalid_action_mode")
+    if action.mode == "stop" and action.question is not None:
+        raise ActionValidationError("question_in_stop_action")
     if action.question is not None and (
         not isinstance(action.question, str)
         or not action.question.strip()
         or action.question not in action.reply
     ):
-        raise ValueError("The recorded question must appear in the reply")
+        raise ActionValidationError("question_missing_from_reply")
     if action.target is not None and (
         not isinstance(action.target, TargetRef)
         or action.target.kind not in ("item", "add_op")
         or not isinstance(action.target.id, str)
         or not action.target.id.strip()
     ):
-        raise ValueError("Invalid action target")
+        raise ActionValidationError("invalid_action_target")
 
 
 def check_reviewed_action(action: Action, review: Review, preview: Preview) -> None:
     check_action(action)
     if review.verdict == "converged" and action.question is not None:
-        raise ValueError("A convergence summary cannot ask a substantive question")
+        raise ActionValidationError("question_in_convergence_summary")
+    if action.question is not None and review.findings and not any(
+        finding.user_actionable and (
+            action.target is None or action.target.id in finding.item_ids
+        )
+        for finding in review.findings
+    ):
+        raise ActionValidationError("question_without_actionable_finding")
     if action.target is not None and (
         action.target.kind != "item"
         or not any(
@@ -55,7 +73,7 @@ def check_reviewed_action(action: Action, review: Review, preview: Preview) -> N
             for item in preview.items
         )
     ):
-        raise ValueError("Action target must exist in the reviewed preview")
+        raise ActionValidationError("target_missing_from_preview")
 
 
 def propose_direct(
@@ -128,35 +146,37 @@ def plan_and_reply(
         action = plan(state)
         check_reviewed_action(action, state["review"], state["preview"])
     except EXPECTED_FAILURES as error:
-        return inconclusive(f"plan: {type(error).__name__}")
+        return inconclusive(f"plan: {type(error).__name__}", state["review"])
     return {"action": action}
 
 
-def inconclusive(error: str) -> DiscoveryGraphState:
-    return {"review": Review("inconclusive", ""), "error": error}
+def inconclusive(error: str, review: Review | None = None) -> DiscoveryGraphState:
+    result = replace(review, verdict="inconclusive") if review else Review("inconclusive", "")
+    return {"review": result, "error": error}
 
 
 def pause_reply(state: DiscoveryGraphState) -> DiscoveryGraphState:
     event = state["control_event"]
     if event is not None and event.kind == "budget_stop":
-        return {"action": Action("The experiment reached its interaction budget.")}
-    return {"action": Action("Discussion paused. The draft can still be exported.")}
+        return {"action": Action("The experiment reached its interaction budget.", mode="stop")}
+    return {"action": Action("Discussion paused. The draft can still be exported.", mode="stop")}
 
 
 def blocked_reply(state: DiscoveryGraphState) -> DiscoveryGraphState:
-    return {"action": Action(f"Discussion is blocked. {state['review'].summary}")}
+    return {"action": Action(f"Discussion is blocked. {state['review'].summary}", mode="defer")}
 
 
 def fallback(state: DiscoveryGraphState) -> DiscoveryGraphState:
     if "preview" in state:
         return {
             "action": Action(
-                "The next discussion step is uncertain. The draft can still be exported."
+                "The next discussion step is uncertain. The draft can still be exported.",
+                mode="defer",
             )
         }
     return {
         "action": Action(
-            "Your message was kept. The draft could not be updated this turn."
+            "Your message was kept. The draft could not be updated this turn.", mode="defer"
         )
     }
 
@@ -183,7 +203,7 @@ def commit_turn(
         reply += "\n\nPlease confirm this draft, or continue the discussion."
     elif review and review.verdict in ("blocked", "inconclusive"):
         status = "paused"
-    elif event is not None or "error" in state:
+    elif event is not None or "error" in state or action.mode == "stop":
         status = "paused"
         if (
             event is not None
@@ -265,6 +285,7 @@ def commit_turn(
         preview.applied_operations,
         action_warning,
         tuple(state.get("model_attempts", ())),
+        replace(action, target=TargetRef("item", target_id) if target_id else None),
     )
     session = sessions.get(state["session_id"], Session())
     sessions[state["session_id"]] = Session(

@@ -82,6 +82,7 @@ class RejectedOperation(DomainType):
     index: int
     op_id: str | None
     reason: str
+    detail: str | None = None
 
 
 class AppliedOperation(DomainType):
