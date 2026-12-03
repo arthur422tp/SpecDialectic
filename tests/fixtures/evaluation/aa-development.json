@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "split": "synthetic-development",
+  "cases": [
+    {
+      "id": "order-report-timing",
+      "initial_request": "I need a real-time dashboard showing our order volumes.",
+      "persona": "You use order counts to decide staffing at the morning operations meeting. Nothing requires intraday counts. If asked about alternatives, consider a daily report. You cannot verify availability of the order data.",
+      "targets": {
+        "timing": "The requester explains when order volume is needed for a decision and what that decision is."
+      },
+      "max_replies": 1
+    },
+    {
+      "id": "return-report-scope",
+      "initial_request": "Plan a returns report for customer support. We were thinking of emailing it to the global team.",
+      "persona": "The support manager in Taiwan is the only person running the initial trial. The report is only needed in the Friday meeting. You favor internal access rather than email after considering the trial scope. You do not know which systems can produce the required return data.",
+      "targets": {
+        "initial_audience": "The requester establishes who will use the initial release.",
+        "delivery_choice": "The requester makes or reaffirms a reasoned choice of delivery method for the trial."
+      },
+      "max_replies": 1
+    },
+    {
+      "id": "delivery-alert-owner",
+      "initial_request": "The support team wants a way to track late deliveries. Should we have a shared list or send a notification?",
+      "persona": "A single coordinator checks late deliveries at midday and decides whether to contact customers. The team generally wants one place to track cases and does not want a notification for every delay. You cannot determine carrier event latency or system access.",
+      "targets": {
+        "action_owner": "The requester identifies who acts on late shipments and what action they take.",
+        "workflow_preference": "The requester explains which tracking workflow fits the intended action, or an explicit condition for choosing."
+      },
+      "max_replies": 1
+    }
+  ]
+}

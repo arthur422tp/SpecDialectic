@@ -36,11 +36,20 @@ M0 preparation and M1.1 mocks can proceed in parallel; freeze pilot settings bef
   contains only the visible conversation. The shared trace format supports
   replay of scripted engineering inputs.
 - Three synthetic smoke cases cover a decision with an external verification
-  owner, a scope correction and a requester stop. The formal pilot manifest
-  still needs case selection, a separate held-out split and preregistration.
-- Step 0 is blocked pending an authorized sample of actual RD clarifications.
-  No addressable-follow-up rate has been estimated. Adaptive simulation, blinded
-  judging, common normalization and A/A calibration are pending.
+  owner, a scope correction and a requester stop. The
+  [pilot shortlist](./PILOT_CASES.md) adds ten candidates and draft reference
+  targets. The formal pilot manifest still needs provenance review, a separate
+  held-out split and preregistration.
+- The A/A engineering runner reads a versioned synthetic development manifest,
+  records its hash and runs two fresh A sessions per case. It exercises adaptive
+  simulation, blind transcript scoring, common normalization and paired noise
+  summaries. Formal pilot calibration and independent RD review remain pending.
+- Step 0 has an exploratory convenience sample of 15 public maintainer
+  clarifications from Ruff, uv and Polars, classified by one AI reviewer.
+  Twelve were classified as requester-resolvable upfront and three as
+  requiring technical investigation. The sample supports development rubric
+  checks. An authorized sample from the target RD/requester workflow and a
+  representative opportunity estimate remain open.
 
 ## 3. M1 tasks
 
@@ -50,6 +59,20 @@ M0 preparation and M1.1 mocks can proceed in parallel; freeze pilot settings bef
 - Build B direct proposal (one ordinary call), B+R extraction, reviewer and planner/reply (three normal calls, ≤4 total attempts). Prompts shared core, reviewer separate. Model cannot mutate repository or authorize completion. Independent valid patch may survive B+R review failure, but not pass. D not implemented here.
 - Add CLI explicit confirm/pause/resume/export, commit outcome and renderer, chosen question record, native exporter. Confirmation must reference same latest reviewed outcome; any new natural language input invalidates prior recommendation. Draft always exportable. No formal handoff or readiness label.
 - Add mock unit tests and semantic fixtures; confirm A sees no typed state or hidden rubric. Check original goal and changed/reaffirmed choice preserved. Run smoke sessions with synthetic prompts before measured pilot.
+
+### M1.2 closeout and M1.3 follow-up
+
+- M1.2 exit checks are covered by the domain and graph tests. The in-memory
+  repository commits independent valid operations, preserves stable item IDs
+  and revision semantics, and binds human stance, verification and rationale
+  to message evidence. Rejections keep their existing reason and report the
+  specific status rule when applicable.
+- M1.3 already has a model adapter and runnable B/B+R graphs. The next
+  integration check is whether the model can distinguish a fact missing from
+  the validated draft from a fact missing from the conversation. Use the
+  validator detail to diagnose extraction and the visible transcript to decide
+  whether another requester question is warranted. The current follow-up
+  does not add a model pass or change the four-attempt cap.
 
 ## 4. M2 and optional M3
 

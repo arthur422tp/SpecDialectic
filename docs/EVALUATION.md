@@ -14,6 +14,23 @@ H1: stateful discovery reduces distinct avoidable material requester-resolvable 
 
 Sample 15–20 actual RD clarification questions from authorized real work. Classify `pm_resolvable_upfront`, `needs_rd_knowledge`, `formed_after_output`, `unclear`; record evidence, one-annotator limitations and selection. First-class proportion estimates addressable existing follow-ups, not a bound on preference formation or total cost. Also note examples where one valuable discussion changed or reaffirmed direction. If data unavailable mark blocked, no fabricated base rate. Use only authorized environment; real work data development-only, not public corpus. Low addressable proportion prompts reconsideration, not automatic architecture expansion.
 
+#### Step 0 intake
+
+Before reading outcomes, record the approved source, date range, inclusion and
+exclusion criteria, sampling order, permitted storage and reviewer. In the
+approved location, record one row per sampled question:
+
+| Sample ID | Approved source reference | De-identified question | Context available before RD review | Category | Evidence and rationale | Decision changed or reaffirmed |
+| --- | --- | --- | --- | --- | --- | --- |
+| | | | | | | |
+
+Use `pm_resolvable_upfront` when the requester could reasonably answer before
+RD review, `needs_rd_knowledge` when the answer depends on RD investigation,
+and `formed_after_output` when reviewing an output first created the question
+or preference. Use `unclear` when evidence does not distinguish these cases.
+Report counts for all four categories, the eligible denominator, exclusions,
+and annotator limitations. Keep any real-work rows out of Git.
+
 ## 2. Arms and order
 
 | Arm | Configuration | Purpose |
@@ -88,6 +105,10 @@ Count distinct materially consequential uncertainty or false resolution when req
 
 For each target: ID, material yes/no, owner PM/RD/external/mixed/unknown, PM-resolvable yes/no/uncertain and rationale, resolution supported/unresolved/unsupported/legitimately_out_of_scope, resolved_at_message_id or null, evidence IDs, blocking/material_nonblocking/minor. Deduplicate by decision-relevant uncertainty, not surface text. Split independent implications, distinguish unknown owner from confirmed PM-resolvable. Judges may discover new targets; adjudicate blind and preserve frozen analysis.
 
+For a supported target, use the first message that makes the resolution
+sufficient after its last reopening. A later assistant summary that repeats
+the same evidence does not move that position.
+
 ### 6.2 Estimand
 
 Let N be paired scenarios, q(i,g) residual count for scenario i, arm g; Q_g=N^-1 sum_i q(i,g); d_i=q(i,A)-q(i,g); Delta_g=N^-1 sum_i d_i. Positive Delta means fewer residuals. Report raw paired counts, mean/median difference, win/tie/loss, distribution and uncertainty; relative improvement Delta_g/Q_A only Q_A>0. B vs B+R, B vs C, C vs D use corresponding predecessor. Average repeated runs within scenario/arm or scenario-clustered analysis, not independent pseudo-samples. Report repo clustering sensitivity. Pilot descriptive, no significance claim. Held-out preregister paired scenario bootstrap (e.g. 10,000 draws, fixed seed, percentile 95% CI); consider paired sign/permutation only if justified, predefine multiplicity or label exploratory. Sample size follows pilot variance, practical effect, clustering and failures.
@@ -131,11 +152,56 @@ B+R: independently label review CONTINUE/CONVERGED/BLOCKED/INCONCLUSIVE vs actio
 
 Use independent judge model where practical, random blind presentation; frozen rubric with evidence citations, adjudication for ambiguous and novel targets. On development cases compare judge with human RD annotation, disagreement, severity and status errors; report agreement (raw and suitable categorical measure if sample supports) and calibration limitations. No use of held-out to tune. Held-out requires independent human RD verification, not LLM self-evaluation. Human product test includes separate requester account; model judge cannot infer private preferences as ground truth. For sensitive data use authorized environment only. Calibrate question utility/ownership definitions on development fixtures and real pilot before held-out. Log reviewer disagreement, do not replace contrary evidence with majority score without rationale.
 
+#### Independent RD scoring record
+
+Give the reviewer a shuffled packet with anonymous transcript IDs, visible
+messages and reference targets. Keep arm, run order, simulator persona, model
+judgments, traces and the ID mapping with the evaluation operator. Collect one
+row per target before showing the model scores:
+
+| Transcript ID | Target ID | Material? | Owner | Requester-resolvable? | Resolution | Final resolution message ID | Evidence IDs | Severity | Rationale |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| | | | | | | | | | |
+
+After receipt, join by transcript ID and target ID. Record agreement and any
+disagreement about ownership, materiality, resolution and severity. Record the
+adjudicated result and its evidence separately from the original ratings.
+Freeze the rubric after development calibration and before reading held-out
+outputs. Record the final A/A threshold decision in §10.1.
+
+#### Synthetic AI calibration result
+
+A separate AI reviewer scored six anonymized A/A development transcripts
+without access to the original scores or run mapping. Resolution status agreed
+on all ten reference targets. Both marked the intended audience for one trial
+report unresolved because naming its operator did not establish who could use
+the report. For the nine supported targets, the model judge cited the first
+sufficient requester message, while the separate reviewer cited the later
+assistant summary. The rule in §6.1 now explicitly anchors the resolution
+position to the original evidence after any reopening. These comparisons
+measure agreement on one synthetic development set. Independent human RD
+verification for held-out evaluation remains open.
+
 ## 9. Performance and reproducibility
 
 Manifest: case/split/run/arm, model exact version/provider, prompt and schema revisions, seed/settings, attempt/time limits, visible cap, simulator/judge/normalizer versions, raw transcript and anonymized mapping, accepted/rejected ops, before/after states or reconstructable trace, findings, action, stop reason, token/call/time and failures. Store locally with access controls/redaction. No claims of exact deterministic inference. Report TTFT only meaningful user-visible text, no artificial progress; small-sample P95 descriptive. Do not expose traces or labels to other arms.
 
 ## 10. Decision protocol
+
+### Engineering observation from the targeted B/B+R check
+
+On three synthetic single-turn cases with the same deployed model across
+arms, the model judge preferred B's visible reply in all three. B made three
+provider calls and B+R made nine. B+R recorded a structured confirmation
+recommendation and saved finer-grained items in the settled repair case.
+In the external-access case, both arms lost an operation to validation.
+B+R saw that the report goal was absent from the preview even though the
+transcript stated it, and asked the requester to confirm that goal again.
+Keep this as an M1.3 engineering follow-up. A missing draft entry backed
+by the transcript is a recording problem. Ask another question only when
+the conversation lacks consequential information the requester can supply.
+The check does not establish a multi-turn treatment effect or select a
+formal pilot winner.
 
 ### 10.1 Preregister
 

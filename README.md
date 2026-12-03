@@ -100,8 +100,9 @@ baseline. Export in A saves the visible conversation as Markdown.
 The CLI creates a local JSONL trace under `discovery-traces/`. Pass
 `--trace path.jsonl` to choose a new trace file. The trace includes messages,
 committed items, applied operations, rejection reasons, review and chosen
-questions, session controls, and provider attempts with latency and available
-token counts. Trace files contain discussion text. Exported drafts include
+questions, session controls, and provider attempts with latency, available
+token counts, and validation reason codes when available. Trace files contain
+discussion text. Exported drafts include
 the current revision, known decisions and their sources, and unresolved
 verification owners. The CLI requires a new path when a trace or export
 already exists. Export the draft before quitting if you need a readable
@@ -122,3 +123,22 @@ done
 
 These inputs check the wiring and trace format. Use the evaluation protocol
 for pilot case selection, adaptive requester simulation, and blind scoring.
+
+### Run the synthetic A/A check
+
+```sh
+mkdir -p test-output
+PYTHONPATH=src uv run --env-file .env python -m discovery.evaluation \
+  --manifest tests/fixtures/evaluation/aa-development.json \
+  --trace test-output/aa-smoke.jsonl
+```
+
+This runs two fresh A sessions per synthetic development case. Each case
+specifies the maximum number of adaptive requester replies before a final
+summary request. A simulated stop is recorded as an explicit session control
+and skips the final summary request. The judge receives the visible transcript and reference
+targets. The common brief receives only the transcript. The trace stores the
+manifest SHA-256 and seed for the case order. Use a new trace path for each
+run. The reported error metrics and paired bootstrap interval are descriptive
+for this development set. The same configured model serves all roles, and the
+run does not set a pilot threshold.
