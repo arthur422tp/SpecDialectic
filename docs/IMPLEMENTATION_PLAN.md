@@ -1,0 +1,50 @@
+# Implementation Plan
+
+- **Version:** 1.1.0
+- **Design release:** v1.1.0
+- **Status:** Planning baseline; no implementation or experiments completed
+- **Authority:** [SPEC.md](./SPEC.md) §10–11; [EVALUATION.md](./EVALUATION.md) controls protocol.
+
+## 0. Scope lock
+
+P0a M0–M2 only. B and B+R mandatory for prototype and comparisons; C/D optional M3. A strong baseline remains. No PM/RD formal workflow, production UI, persistence, checkpointer, retrieval, Project Wiki or global wiki. Use CLI, in-memory state, local traces, Python/Pydantic/LangGraph. Graph topology first is an engineering sequencing decision; do not use real evaluation cases to tune early mocks.
+
+## 1. Milestones and exit checks
+
+| Milestone | Deliverable | Exit evidence |
+|---|---|---|
+| M0 | Step 0 authorized sampling, baseline adapter, frozen cases/protocol, simulator/judge/normalizer, A/A | Document opportunities, aggregate noise, thresholds, judge limitations |
+| M1.1 | B and B+R LangGraph topology with mock functions | Test every route and END; repeat invocation on same session; completion confirmation/pause/reopen tests |
+| M1.2 | Domain types, repository, typed op validator | Evidence binding, reason provenance, partial invalid ops, no-op and stable IDs tests |
+| M1.3 | Model adapter, direct B and separate B+R extraction/review/planning | Structured outputs, attempt cap, safe fallbacks, no artificial completion |
+| M1.4 | CLI, session commands, trace and Markdown export | Multi-turn walkthrough, actual saved state, unknowns and human decision reasons |
+| M2 | A/B/B+R paired pilot and early real users, blind RD | Reproducible results, user teach-back, RD next action, cost and negative cases; explicit phase decision |
+| M3 (optional) | C if targeted errors; D only with shadow evidence; optional A+N | Separate comparisons; no feature merely for completeness |
+
+M0 preparation and M1.1 mocks can proceed in parallel; freeze pilot settings before measured comparison. M0 data need not block mock topology development, but missing authorization must be reported before experiment.
+
+## 2. M0 tasks
+
+1. Sample 15–20 actual RD clarification questions (authorized only), classify per EVALUATION §1.1; note decision-changing/reaffirming dialogue. If unavailable, mark blocked; no fabricated base rate.
+2. Freeze 8–12 paired scenarios, ≥3 state-stress, balanced preference/technical unknown/stopping cases; split pilot/held-out; hide scoring labels.
+3. Shared model adapter, exact settings, attempt counts, bounded timeouts, JSONL trace; strong A prompt, one-main-question rule, natural stopping and alternatives.
+4. Build simulator, transcript judge, count, common normalizer, missing-output paths; calibrate on development. Run A/A and freeze aggregate noise-informed interpretation threshold. Recruit consenting novice requesters and blind RD for early pilot; no coaching or unauthorized data.
+
+## 3. M1 tasks
+
+**Start with topology:** `graph.py`, `state.py`, `nodes.py`, `tests/test_graph.py`. Inject mock dependencies. B load → proposal → validate → commit → render. B+R load → extract → validate → review → conditional planner/summary/defer/fallback → commit → render. Use conditional edges; user wait outside graph. Test extraction failure, review/plan failure, valid empty patch, CONTINUE/CONVERGED/BLOCKED, user stop, cap and confirmation bound to latest reviewed turn/revision. No unbounded graph loop; no `interrupt()` or checkpoint initially.
+
+- Implement domain and repository: server IDs, immutable preview, separate evidence axes/high-water marks, current-proposition binding, decision reason evidence, open question resolution, per-op parsing and conflict group rejection.
+- Build B direct proposal (one ordinary call), B+R extraction, reviewer and planner/reply (three normal calls, ≤4 total attempts). Prompts shared core, reviewer separate. Model cannot mutate repository or authorize completion. Independent valid patch may survive B+R review failure, but not pass. D not implemented here.
+- Add CLI explicit confirm/pause/resume/export, commit outcome and renderer, chosen question record, native exporter. Confirmation must reference same latest reviewed outcome; any new natural language input invalidates prior recommendation. Draft always exportable. No formal handoff or readiness label.
+- Add mock unit tests and semantic fixtures; confirm A sees no typed state or hidden rubric. Check original goal and changed/reaffirmed choice preserved. Run smoke sessions with synthetic prompts before measured pilot.
+
+## 4. M2 and optional M3
+
+Run frozen paired A/B then B+R with same manifest; report A/A, raw residual count, sustained-resolution curves, evidence and state failures, decision evolution/ownership, action utility, premature stop/over-questioning, latency/cost, normalization and judge calibration. 3–5 consenting target users with real authorized tasks, no prompt instruction, CLI; collect their unaided original goal, current choice/reason, unknowns and blind RD next action. Record reluctance to send and negative cases. Small sample exploratory, not statistical validation. Apply EVALUATION §10 decision; residual tie with only artifact improvement or unconfirmed decision-formation evidence requires ITERATE, not automatic GO. If unavailable disclose, do not claim product validation.
+
+M3: C only with target opportunity evidence; D only with SHADOW evidence and C, ≤1 repair and ≤4 attempts. D Turn Critic distinct from required Discovery Reviewer. Optional A+N if B beats A. No mandatory ranking or reviewer stacking. Select held-out comparison before access.
+
+## 5. Open prerequisites and limits
+
+Actual provider/model/version, prompts, data consent and storage, fixtures, practical thresholds, reviewer rubric, cost limits, recruitment and human annotators remain open. No schedule or empirical result promised. Project Wiki in P1 only; global Wiki unscheduled. Formal gates and version semantics remain ROADMAP. This v1.1.0 plan reconstructs v1.0.0 from accessible source and adds topology-first sequencing and real pilot.
