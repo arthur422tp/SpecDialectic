@@ -3,7 +3,7 @@
 import http.client
 import json
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from math import isfinite
 from time import monotonic
 from typing import Literal, TypeVar
@@ -24,7 +24,20 @@ from .state import (
     Verdict,
 )
 
-ModelCall = Callable[[str, str], str]
+@dataclass(frozen=True)
+class ModelResponse:
+    text: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+class ModelHTTPError(OSError):
+    def __init__(self, status: int):
+        super().__init__(f"Model endpoint HTTP {status}")
+        self.status = status
+
+
+ModelCall = Callable[[str, str], str | ModelResponse]
 Output = TypeVar("Output")
 MAX_ATTEMPTS = 4
 
@@ -138,15 +151,28 @@ def model_step(
         for index in range(remaining):
             request = prompt if index == 0 else prompt + "\nReturn valid JSON matching all constraints."
             started = monotonic()
+            response = None
+            error_type = None
+            http_status = None
             try:
-                result = parse(model(request, context), state)
+                raw = model(request, context)
+                response = raw if isinstance(raw, ModelResponse) else ModelResponse(raw)
+                result = parse(response.text, state)
             except (OSError, ValueError, TypeError) as error:
-                attempts.append(ModelAttempt(stage, monotonic() - started, type(error).__name__))
+                error_type = type(error).__name__
+                if isinstance(error, ModelHTTPError):
+                    http_status = error.status
                 if index == remaining - 1:
                     raise
             else:
-                attempts.append(ModelAttempt(stage, monotonic() - started))
                 return result
+            finally:
+                attempts.append(ModelAttempt(
+                    stage, monotonic() - started, error_type,
+                    response.input_tokens if response else None,
+                    response.output_tokens if response else None,
+                    http_status,
+                ))
         raise AssertionError("Unreachable after one retry")
 
     return run
@@ -212,6 +238,9 @@ class ChatCompletionsModel:
         self._timeout = timeout
 
     def __call__(self, instruction: str, context: str) -> str:
+        return self.complete(instruction, context).text
+
+    def complete(self, instruction: str, context: str) -> ModelResponse:
         url = self._url
         connection_type = (
             http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
@@ -235,7 +264,7 @@ class ChatCompletionsModel:
             connection.request("POST", path, body, headers)
             with connection.getresponse() as response:
                 if response.status != 200:
-                    raise OSError(f"Model endpoint HTTP {response.status}")
+                    raise ModelHTTPError(response.status)
                 data = json.loads(response.read())
             choice = data["choices"][0]
             message = choice["message"]
@@ -244,8 +273,18 @@ class ChatCompletionsModel:
             content = message["content"]
             if not isinstance(content, str):
                 raise ValueError("Missing model response content")
-            return content
+            usage = data.get("usage") or {}
+            if not isinstance(usage, dict):
+                usage = {}
+            return ModelResponse(
+                content, token_count(usage.get("prompt_tokens")),
+                token_count(usage.get("completion_tokens")),
+            )
         except (http.client.HTTPException, KeyError, IndexError, AttributeError) as error:
             raise OSError("Invalid model endpoint response") from error
         finally:
             connection.close()
+
+
+def token_count(value: object) -> int | None:
+    return value if type(value) is int and value >= 0 else None

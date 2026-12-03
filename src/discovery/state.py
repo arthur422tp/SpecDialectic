@@ -71,6 +71,9 @@ class ModelAttempt:
     stage: ModelStage
     elapsed_seconds: float
     error: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    http_status: int | None = None
 
 
 @dataclass(frozen=True)

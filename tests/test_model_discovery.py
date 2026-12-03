@@ -99,14 +99,19 @@ class ChatCompletionsTests(unittest.TestCase):
         connection = connect.return_value
         response = connection.getresponse.return_value.__enter__.return_value
         response.status = 200
-        response.read.return_value = json.dumps({"choices": [{
-            "finish_reason": "stop", "message": {"content": '{"operations":[]}'},
-        }]}).encode()
+        response.read.return_value = json.dumps({
+            "choices": [{
+                "finish_reason": "stop", "message": {"content": '{"operations":[]}'},
+            }],
+            "usage": {"prompt_tokens": 11, "completion_tokens": 5},
+        }).encode()
         model = ChatCompletionsModel(
             "https://example.test/v1/chat/completions?version=1", "test-model",
             api_key="test-key", timeout=2,
         )
-        self.assertEqual(model("Return JSON", "{}"), '{"operations":[]}')
+        completion = model.complete("Return JSON", "{}")
+        self.assertEqual(completion.text, '{"operations":[]}')
+        self.assertEqual((completion.input_tokens, completion.output_tokens), (11, 5))
         connect.assert_called_once_with("example.test", None, timeout=2)
         method, path, body, headers = connection.request.call_args.args
         self.assertEqual((method, path), ("POST", "/v1/chat/completions?version=1"))

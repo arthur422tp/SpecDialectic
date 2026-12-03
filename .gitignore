@@ -11,3 +11,5 @@ wheels/
 
 # Local model configuration and credentials
 .env
+discovery-traces/
+discovery-draft.md

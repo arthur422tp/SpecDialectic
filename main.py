@@ -1,6 +1,5 @@
-def main():
-    print("Hello from requirments-asking!")
+from discovery.runner import main
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

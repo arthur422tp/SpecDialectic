@@ -76,3 +76,30 @@ retry per turn and at most four total attempts. The HTTP adapter applies a
 20-second socket timeout by default. Each outcome records the stage, elapsed
 time, and error type for each attempt. After the user explicitly confirms the
 draft, pass the latest recommendation to `discovery.confirm`.
+
+## Interactive CLI
+
+```sh
+PYTHONPATH=src uv run --env-file .env python main.py
+```
+
+Type your requirement or a follow-up at the prompt. B+R is the default. Pass
+`--arm b` to use B.
+
+| Command | Action |
+| --- | --- |
+| `/pause` or `/stop` | Pause exploration and keep the current draft. |
+| `/resume` | Reopen exploration and clear any pending recommendation. |
+| `/confirm` | Confirm the latest B+R recommendation. |
+| `/export [path.md]` | Save the current draft, including paused drafts. The default is `discovery-draft.md`. |
+| `/quit` | End the CLI session. |
+
+The CLI creates a local JSONL trace under `discovery-traces/`. Pass
+`--trace path.jsonl` to choose a new trace file. The trace includes messages,
+committed items, applied operations, rejection reasons, review and chosen
+questions, session controls, and provider attempts with latency and available
+token counts. Trace files contain discussion text. Exported drafts include
+the current revision, known decisions and their sources, and unresolved
+verification owners. The CLI requires a new path when a trace or export
+already exists. Export the draft before quitting if you need a readable
+copy. Each CLI invocation starts a new in-memory session.
