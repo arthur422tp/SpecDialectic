@@ -1,6 +1,8 @@
 # Requirement Discovery
 
-P0a includes B and B+R single-turn LangGraph workflows, typed patch validation, and an optional model adapter. See the [design documents](docs/README.md) for the project scope.
+P0a includes the conversation-only A baseline and B and B+R discovery
+workflows with typed patch validation. See the [design documents](docs/README.md)
+for the project scope.
 
 ```sh
 uv sync
@@ -84,7 +86,8 @@ PYTHONPATH=src uv run --env-file .env python main.py
 ```
 
 Type your requirement or a follow-up at the prompt. B+R is the default. Pass
-`--arm b` to use B.
+`--arm b` for direct proposals or `--arm a` for the conversation-only
+baseline. Export in A saves the visible conversation as Markdown.
 
 | Command | Action |
 | --- | --- |
@@ -103,3 +106,19 @@ the current revision, known decisions and their sources, and unresolved
 verification owners. The CLI requires a new path when a trace or export
 already exists. Export the draft before quitting if you need a readable
 copy. Each CLI invocation starts a new in-memory session.
+
+### Replay a synthetic smoke case
+
+Pipe the same scripted input into each arm. Each invocation writes a separate
+trace with its own session ID. The fixture folder also includes a scope
+correction and a report with an unresolved data-access check.
+
+```sh
+for arm in a b br; do
+  PYTHONPATH=src uv run --env-file .env python main.py --arm "$arm" \
+    < tests/fixtures/discovery/requester-stop.txt
+done
+```
+
+These inputs check the wiring and trace format. Use the evaluation protocol
+for pilot case selection, adaptive requester simulation, and blind scoring.

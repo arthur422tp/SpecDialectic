@@ -31,6 +31,34 @@ def extract(context):
 
 
 class ModelDiscoveryTests(unittest.TestCase):
+    def test_pending_verification_preserves_request_and_owner(self):
+        def model(instruction, context):
+            context = json.loads(context)
+            if "Independently evaluate" in instruction:
+                return '{"verdict":"blocked","summary":"RD must verify access."}'
+            evidence = [context["current_message"]["id"]]
+            self.assertIn("verification_evidence_ids must be empty for unverified", instruction)
+            return json.dumps({"operations": [
+                {"op": "add_item", "op_id": "pending", "item": {
+                    "category": "open_question", "source": "human",
+                    "content": "Can RD access order data?", "evidence_ids": evidence,
+                    "verification": "unverified", "verification_owner": "rd",
+                }},
+                {"op": "add_item", "op_id": "invalid", "item": {
+                    "category": "open_question", "source": "human",
+                    "content": "Can RD access customer data?", "evidence_ids": evidence,
+                    "verification": "unverified", "verification_owner": "rd",
+                    "verification_evidence_ids": evidence,
+                }},
+            ]})
+
+        result = build_model_br(model).turn("demo", "RD still needs to verify order data access.")
+        self.assertEqual([op.reason for op in result.rejected_operations], ["invalid_status"])
+        (item,) = result.snapshot.items
+        self.assertEqual((item.verification, item.verification_owner), ("unverified", "rd"))
+        self.assertEqual(item.evidence_ids, (result.snapshot.messages[0].id,))
+        self.assertEqual(item.verification_evidence_ids, ())
+
     def test_b_direct_proposal_keeps_valid_operation(self):
         def proposal(context):
             return {"patch": extract(context), "action": {

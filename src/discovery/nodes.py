@@ -71,6 +71,17 @@ def propose_direct(
     return {"raw_patch": proposal.patch, "action": proposal.action}
 
 
+def chat_reply(
+    state: DiscoveryGraphState, reply: Callable[[DiscoveryGraphState], Action]
+) -> DiscoveryGraphState:
+    try:
+        action = reply(state)
+        check_action(action)
+    except EXPECTED_FAILURES as error:
+        return {"error": f"chat: {type(error).__name__}"}
+    return {"action": action}
+
+
 def extract_patch(
     state: DiscoveryGraphState, extract: Callable[[DiscoveryGraphState], object]
 ) -> DiscoveryGraphState:

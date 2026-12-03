@@ -1,0 +1,3 @@
+Help us plan a weekly return report for the support team. Include all regions and send it by email.
+Change that. Include Taiwan only for the first release, and make the report available internally instead of sending email. We want to check whether the support team can use it first.
+How does the current plan differ from the original request?

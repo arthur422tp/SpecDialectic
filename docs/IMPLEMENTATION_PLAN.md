@@ -2,7 +2,7 @@
 
 - **Version:** 1.1.0
 - **Design release:** v1.1.0
-- **Status:** Planning baseline; no implementation or experiments completed
+- **Status:** M1 prototype implemented; M0 evaluation preparation in progress
 - **Authority:** [SPEC.md](./SPEC.md) §10–11; [EVALUATION.md](./EVALUATION.md) controls protocol.
 
 ## 0. Scope lock
@@ -29,6 +29,18 @@ M0 preparation and M1.1 mocks can proceed in parallel; freeze pilot settings bef
 2. Freeze 8–12 paired scenarios, ≥3 state-stress, balanced preference/technical unknown/stopping cases; split pilot/held-out; hide scoring labels.
 3. Shared model adapter, exact settings, attempt counts, bounded timeouts, JSONL trace; strong A prompt, one-main-question rule, natural stopping and alternatives.
 4. Build simulator, transcript judge, count, common normalizer, missing-output paths; calibrate on development. Run A/A and freeze aggregate noise-informed interpretation threshold. Recruit consenting novice requesters and blind RD for early pilot; no coaching or unauthorized data.
+
+### M0 implementation status
+
+- A runs through the same CLI and model adapter as B and B+R. Its model context
+  contains only the visible conversation. The shared trace format supports
+  replay of scripted engineering inputs.
+- Three synthetic smoke cases cover a decision with an external verification
+  owner, a scope correction and a requester stop. The formal pilot manifest
+  still needs case selection, a separate held-out split and preregistration.
+- Step 0 is blocked pending an authorized sample of actual RD clarifications.
+  No addressable-follow-up rate has been estimated. Adaptive simulation, blinded
+  judging, common normalization and A/A calibration are pending.
 
 ## 3. M1 tasks
 

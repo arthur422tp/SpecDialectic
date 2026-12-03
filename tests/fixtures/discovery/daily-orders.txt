@@ -1,0 +1,3 @@
+I want a dashboard that shows order volume in real time.
+The operations meeting is every morning. We chose a daily order-count report for that meeting. RD still needs to verify access to the order data.
+Summarize the original goal, our current choice and its reason, and anything still unknown or needing verification.

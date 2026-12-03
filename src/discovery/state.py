@@ -8,7 +8,7 @@ from .domain import AppliedOperation, RejectedOperation, RequirementItem
 
 Status = Literal["exploring", "awaiting_confirmation", "paused", "completed"]
 Verdict = Literal["continue", "converged", "blocked", "inconclusive"]
-ModelStage = Literal["propose", "extract", "review", "plan"]
+ModelStage = Literal["chat", "propose", "extract", "review", "plan"]
 TurnCommand = Literal["message", "pause", "stop", "budget_stop"]
 
 

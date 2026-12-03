@@ -125,7 +125,7 @@ class DiscoveryGraph:
 
 def common_graph(
     sessions: dict[str, Session],
-    validate: Callable[[DiscoveryGraphState], Preview],
+    validate: Callable[[DiscoveryGraphState], Preview] | None = None,
 ) -> StateGraph:
     def load_context(state: DiscoveryGraphState) -> DiscoveryGraphState:
         session = sessions.get(state["session_id"], Session())
@@ -133,7 +133,8 @@ def common_graph(
 
     builder = StateGraph(DiscoveryGraphState)
     builder.add_node("load_context", load_context)
-    builder.add_node("validate_patch", partial(nodes.validate_patch, validate=validate))
+    if validate is not None:
+        builder.add_node("validate_patch", partial(nodes.validate_patch, validate=validate))
     builder.add_node("pause", nodes.pause_reply)
     builder.add_node("fallback", nodes.fallback)
     builder.add_node("commit_turn", partial(nodes.commit_turn, sessions=sessions))
@@ -160,6 +161,19 @@ def route_after_load(builder: StateGraph, proposal_node: str) -> None:
         lambda state: state.get("control_event") is None,
         {True: proposal_node, False: "pause"},
     )
+
+
+def build_a(
+    *,
+    reply: Callable[[DiscoveryGraphState], Action],
+    control_intent: ControlIntent = recognize_control,
+) -> DiscoveryGraph:
+    sessions: dict[str, Session] = {}
+    builder = common_graph(sessions)
+    builder.add_node("chat_reply", partial(nodes.chat_reply, reply=reply))
+    route_after_load(builder, "chat_reply")
+    route_on_error(builder, "chat_reply", "commit_turn")
+    return DiscoveryGraph(builder, sessions, control_intent)
 
 
 def build_b(

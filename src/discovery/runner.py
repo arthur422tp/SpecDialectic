@@ -15,13 +15,14 @@ from uuid import uuid4
 from pydantic import BaseModel
 
 from .control import SessionControlEvent
-from .export import render_draft
+from .export import render_draft, render_transcript
 from .graph import DiscoveryGraph
-from .llm import ChatCompletionsModel, build_model_b, build_model_br
+from .llm import ChatCompletionsModel, build_model_a, build_model_b, build_model_br
 from .state import Snapshot, TurnOutcome
 
 
 COMMANDS = "/pause  /stop  /resume  /confirm  /export [path.md]  /quit"
+ARM_BUILDERS = {"a": build_model_a, "b": build_model_b, "br": build_model_br}
 
 
 def record(trace: TextIO, session_id: str, arm: str, event: str, **fields: object) -> None:
@@ -60,10 +61,10 @@ def turn_fields(before: Snapshot, outcome: TurnOutcome) -> dict:
     }
 
 
-def write_draft(path: Path, snapshot: Snapshot) -> None:
+def write_draft(path: Path, document: str) -> None:
     # Exclusive creation protects existing drafts, traces and configuration files.
     with open(path, "x", encoding="utf-8", opener=private_file) as destination:
-        destination.write(render_draft(snapshot))
+        destination.write(document)
 
 
 def private_file(path: str, flags: int) -> int:
@@ -129,7 +130,8 @@ def run_session(
         elif event == "export":
             path = Path(argument.strip() or "discovery-draft.md").expanduser()
             try:
-                write_draft(path, before)
+                document = render_transcript(before) if arm == "a" else render_draft(before)
+                write_draft(path, document)
             except OSError as error:
                 fields["error"] = type(error).__name__
                 print(f"Could not export the draft: {error}", file=output)
@@ -151,7 +153,7 @@ def run_session(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--arm", choices=("b", "br"), default="br")
+    parser.add_argument("--arm", choices=ARM_BUILDERS, default="br")
     parser.add_argument("--trace", type=Path, help="Path for a new local JSONL trace")
     args = parser.parse_args()
 
@@ -168,7 +170,7 @@ def main() -> int:
     except (KeyError, ValueError) as error:
         parser.error(f"Check .env model configuration ({error}).")
 
-    builder = build_model_br if args.arm == "br" else build_model_b
+    builder = ARM_BUILDERS[args.arm]
     try:
         if args.trace is None:
             trace_path.parent.mkdir(mode=0o700, exist_ok=True)

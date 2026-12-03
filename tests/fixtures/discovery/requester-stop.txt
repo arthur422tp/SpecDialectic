@@ -1,0 +1,2 @@
+Our support team needs a way to flag delayed deliveries, but we have not chosen between a shared list and notifications.
+Stop asking.

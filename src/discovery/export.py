@@ -31,6 +31,15 @@ def plain(text: str) -> str:
     return re.sub(r"([\\`*_\[\]~!|])", r"\\\1", text)
 
 
+def render_transcript(snapshot: Snapshot) -> str:
+    lines = ["# Discovery transcript", ""]
+    for message in snapshot.messages:
+        if not message.is_control:
+            role = "Requester" if message.role == "user" else "Assistant"
+            lines.extend((f"## {role}", "", plain(message.text), ""))
+    return "\n".join(lines)
+
+
 def render_draft(snapshot: Snapshot) -> str:
     lines = [
         "# Requirement exploration draft", "",

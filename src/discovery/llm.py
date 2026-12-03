@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from .control import ControlIntent, recognize_control
 from .domain import DomainType, RequirementPatch, Text
-from .graph import DiscoveryGraph, build_b, build_br
+from .graph import DiscoveryGraph, build_a, build_b, build_br
 from .nodes import check_action, check_reviewed_action
 from .state import (
     Action,
@@ -51,15 +51,31 @@ PATCH = """Record only new information or evidence-backed changes. Cite supplied
 exactly. Human evidence must come from the requester. Preserve phrasing and reasons
 where they matter. Use existing item IDs for revisions. Assign a unique op_id to
 each operation; the server assigns item IDs. Use an empty list when nothing changes.
+
+For a pending check, write an open_question with verification "unverified" and
+verification_owner "pm", "rd", "external", or "unknown" as supported by the discussion.
+Cite the request for the check in evidence_ids. The verification_evidence_ids must be empty for unverified
+items. Fill verification_evidence_ids only with requester messages explicitly
+reporting a completed verification, and set verification to "reported_verified"
+in that case. Use "not_applicable" for stance on open questions.
+
 Apply the following JSON schema for patch operations:
 """ + json.dumps(RequirementPatch.model_json_schema())
 
-DISCUSS = """Address the latest message. Choose at most one main question, or take a
+DISCUSS = """Address the latest message. Clarify goals and context, compare balanced
+alternatives when preferences are unformed, and ask consequential, answerable questions.
+Choose at most one main question, or take a
 non-question action such as explaining options, summarizing, or deferring an external
-unknown to the appropriate owner. Don't ask the requester to guess. If you ask a
-question, put its exact text in question and include it verbatim in reply. Use a
-target only when grounded; its kind is item for an existing item ID, or add_op for
-the op_id of an addition in a direct B proposal."""
+unknown to the appropriate owner. Don't ask the requester to guess. When further
+discussion is unlikely to improve a requester decision, summarize knowns, unknowns,
+and next owners. Never invent commitments or technical facts. If you ask a question,
+put its exact text in question and include it verbatim in reply."""
+
+NATURAL_STOP = """When you summarize at a natural stopping point, invite the requester
+to confirm or correct the summary without implying approval."""
+
+B_TARGET = """Use a target only when grounded; its kind is item for an existing
+item ID, or add_op for the op_id of an addition in a direct B proposal."""
 
 REVIEW = """Independently evaluate the validated preview and transcript. Consider
 whether another discussion action can meaningfully advance a decision the requester
@@ -103,6 +119,11 @@ class ProposalOutput(DomainType):
     action: ActionOutput
 
 
+class ChatOutput(DomainType):
+    reply: Text
+    question: Text | None = None
+
+
 class ReviewOutput(DomainType):
     verdict: Verdict
     summary: Text
@@ -129,12 +150,22 @@ def context_for(state: DiscoveryGraphState) -> str:
     return json.dumps(context, ensure_ascii=False)
 
 
+def chat_context(state: DiscoveryGraphState) -> str:
+    messages = (*state["base"].messages, state["user_message"])
+    return json.dumps([
+        {"role": message.role, "content": message.text}
+        for message in messages if message is not None and not message.is_control
+    ], ensure_ascii=False)
+
+
 def model_step(
     model: ModelCall,
     stage: ModelStage,
     instruction: str,
     schema: type[DomainType],
     parse: Callable[[str, DiscoveryGraphState], Output],
+    *,
+    context_builder: Callable[[DiscoveryGraphState], str] = context_for,
 ) -> Callable[[DiscoveryGraphState], Output]:
     prompt = (
         f"{CORE}\n\n{instruction}\n\nReturn one JSON object matching this schema:\n"
@@ -143,7 +174,7 @@ def model_step(
 
     def run(state: DiscoveryGraphState) -> Output:
         attempts = state["model_attempts"]
-        context = context_for(state)
+        context = context_builder(state)
         retry_available = len({attempt.stage for attempt in attempts}) == len(attempts)
         remaining = min(1 + int(retry_available), MAX_ATTEMPTS - len(attempts))
         if remaining <= 0:
@@ -183,6 +214,13 @@ def parse_proposal(raw: str, _: DiscoveryGraphState) -> Proposal:
     return Proposal(output.patch.model_dump(), output.action.to_action())
 
 
+def parse_chat(raw: str, _: DiscoveryGraphState) -> Action:
+    output = ChatOutput.model_validate_json(raw)
+    action = Action(output.reply, output.question)
+    check_action(action)
+    return action
+
+
 def parse_patch(raw: str, _: DiscoveryGraphState) -> dict:
     return PatchEnvelope.model_validate_json(raw).model_dump()
 
@@ -197,11 +235,26 @@ def parse_action(raw: str, state: DiscoveryGraphState) -> Action:
     return action
 
 
+def build_model_a(
+    model: ModelCall, *, control_intent: ControlIntent = recognize_control
+) -> DiscoveryGraph:
+    return build_a(
+        reply=model_step(
+            model, "chat", f"{DISCUSS}\n\n{NATURAL_STOP}", ChatOutput, parse_chat,
+            context_builder=chat_context,
+        ),
+        control_intent=control_intent,
+    )
+
+
 def build_model_b(
     model: ModelCall, *, control_intent: ControlIntent = recognize_control
 ) -> DiscoveryGraph:
     return build_b(
-        propose=model_step(model, "propose", f"{PATCH}\n\n{DISCUSS}", ProposalOutput, parse_proposal),
+        propose=model_step(
+            model, "propose", f"{PATCH}\n\n{DISCUSS}\n\n{NATURAL_STOP}\n\n{B_TARGET}",
+            ProposalOutput, parse_proposal,
+        ),
         control_intent=control_intent,
     )
 
