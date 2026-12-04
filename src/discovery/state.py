@@ -58,6 +58,7 @@ class Action:
 class Proposal:
     patch: object
     action: Action
+    action_warning: str | None = None
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,7 @@ class TurnOutcome:
     action_warning: str | None = None
     model_attempts: tuple[ModelAttempt, ...] = ()
     action: Action | None = None
+    review_before_plan_failure: Review | None = None
 
 
 @dataclass(frozen=True)
@@ -146,7 +148,9 @@ class DiscoveryGraphState(TypedDict, total=False):
     raw_patch: object
     preview: Preview
     review: Review
+    review_before_plan_failure: Review
     action: Action
+    action_warning: str | None
     error: str
     committed_outcome: TurnOutcome
     response: str

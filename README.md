@@ -142,3 +142,18 @@ manifest SHA-256 and seed for the case order. Use a new trace path for each
 run. The reported error metrics and paired bootstrap interval are descriptive
 for this development set. The same configured model serves all roles, and the
 run does not set a pilot threshold.
+
+Accepting an ordinary recap ends the simulated conversation without formally
+completing a draft. A formal confirmation requires the latest application
+recommendation.
+
+For an A/B/B+R development comparison, add `--comparison paired` and use a new
+trace path. All three arms use the same opening, requester policy, reply cap,
+judge and normalizer. The report keeps every assigned run and shows the
+residual-count differences for A vs B, B vs B+R and A vs B+R. A positive
+difference means the second arm has fewer residual clarifications.
+
+For standard OpenAI `gpt-6-luna`, add `--budget-usd 1` to share a US$1 cap
+across all model calls, including retries. This mode caps completions at 2048
+tokens and reserves at conservative context and pricing limits before calls.
+If the next request cannot fit, the trace records a budget stop.

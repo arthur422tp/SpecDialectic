@@ -92,6 +92,8 @@ def check_fields(
         raise OperationError("invalid_status", "stance_evidence_mismatch")
     if (item.verification == "not_applicable") != (item.verification_owner is None):
         raise OperationError("invalid_status", "verification_owner_mismatch")
+    if item.verification_owner_label and item.verification_owner in (None, "unknown"):
+        raise OperationError("invalid_status", "verification_owner_label_mismatch")
     if bool(item.verification_evidence_ids) != (
         item.verification == "reported_verified"
     ):
@@ -123,6 +125,12 @@ def revise(
     else:
         changes = op.changes
         correction = op.correction
+    if (
+        "verification_owner" in changes
+        and changes["verification_owner"] != old.verification_owner
+        and "verification_owner_label" not in changes
+    ):
+        changes = changes | {"verification_owner_label": None}
     after = NewItemFields.model_validate(before | changes)
     if canonical(after.content) == canonical(old.content):
         after = after.model_copy(update={"content": old.content})

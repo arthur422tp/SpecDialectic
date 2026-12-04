@@ -1,15 +1,20 @@
 # P0a pilot case candidates
 
-- **Status:** 10 candidates for review, before protocol freeze
+- **Status:** 10 reviewed pilot candidates. Provenance audit and preregistration below.
 - **Composition:** 5 new synthetic cases and 5 public issue adaptations
 - **Protocol:** [EVALUATION.md](./EVALUATION.md#3-dataset-design)
 
 Select and freeze eligible cases before any measured run. The three cases in
 `aa-development.json` have already been used for tuning or engineering checks
-and remain in development. None of the cases below has been run. Set aside the
-held-out source pool before selection. Keep related threads, repositories where
-feasible, and synthetic task families out of both splits. The held-out pool and
-its mapping still need a designated owner.
+and remain in development. The ten candidates had a one-reply A/A feasibility
+preview. That preview did not use the proposed pilot budgets and cannot supply
+formal calibration. Keep these candidates and their related task families out
+of the held-out pool.
+
+The [candidate manifest](../tests/fixtures/evaluation/pilot-candidates.json)
+contains the reviewed openings, simulator policies, targets and reply caps.
+Its split is `pilot-candidate`; use a separately approved and hashed copy for
+the formal run.
 
 For each candidate, the **opening** is visible to every arm. Only the simulator
 sees the **requester information** and disclosure policy. Only the judge sees
@@ -91,3 +96,116 @@ the evaluated system's context.
 - Record the approved pilot manifest hash, grader and normalizer settings,
   visible budgets, failure rules and held-out separation in preregistration.
   Run formal A/A before deciding a practical improvement threshold.
+
+## External provenance audit
+
+The GitHub issue opening and exact clarification and response links were
+checked against the public issue records. The timestamps below are for the
+issue openings in UTC. The connector did not return comment timestamps.
+Comment URLs establish order within the discussion. The requester persona
+follows a single identified speaker or a documented adaptation, and any
+added decision rule is part of the fixture rather than a historical outcome.
+
+| Case | Opened UTC | What the evidence supports | Disposition |
+| --- | --- | --- | --- |
+| E01 | 2024-03-16 22:59 | A maintainer asked about numeric literals. The issue opener confirmed that surface and left the default policy to maintainers. [Clarification](https://github.com/astral-sh/ruff/issues/10432#issuecomment-2003209026) · [Requester reply](https://github.com/astral-sh/ruff/issues/10432#issuecomment-2003467806) | Retain. Score numeric scope and lowercase behavior. |
+| E02 | 2024-10-29 04:42 | A maintainer asked about autofix insertion. The issue opener clarified that the existing block should sort after imports. [Clarification](https://github.com/astral-sh/ruff/issues/13976#issuecomment-2445746378) · [Requester reply](https://github.com/astral-sh/ruff/issues/13976#issuecomment-2445751009) | Retain. Use that distinction in the simulator. |
+| E03 | 2024-06-01 15:58 | A maintainer asked a participant about workspaces versus a single wheel. The answer concerns editable installs for an application's multiple top-level packages, from a participant other than the issue opener. [Clarification](https://github.com/astral-sh/uv/issues/3957#issuecomment-2836781757) · [Use-case reply](https://github.com/astral-sh/uv/issues/3957#issuecomment-2836831150) | Anchor the adaptation to the application developer's subthread. Do not attribute single-wheel requirements to the issue opener. |
+| E04 | 2024-08-08 11:00 | The issue opener wants a named-task migration workflow. A maintainer asked for concrete blockers or added value. Another participant reported a migration blocker. [Opening](https://github.com/astral-sh/uv/issues/5903) · [Clarification](https://github.com/astral-sh/uv/issues/5903#issuecomment-2544455723) · [Other participant](https://github.com/astral-sh/uv/issues/5903#issuecomment-2544583015) | Retain the opener's workflow. Leave blocker and implementation choice open. |
+| E05 | 2024-04-02 14:44 | The initial issue describes exact blockchain token values. A maintainer asked for operations, and a use-case contributor supplied examples. [Opening](https://github.com/pola-rs/polars/issues/15443) · [Clarification](https://github.com/pola-rs/polars/issues/15443#issuecomment-2035090655) · [Use-case reply](https://github.com/pola-rs/polars/issues/15443#issuecomment-2035120599) | Use the contributor's operation examples. Keep implementation feasibility open. |
+
+## Pilot freeze and held-out separation
+
+- **Evaluation roles:** Doris and Arthur are confirmed as held-out custodian
+  and independent RD reviewer respectively. Arthur's nine calibration
+  decisions are recorded. The held-out pool is still pending.
+- **Step 0 data scope:** Use the public maintainer sample for exploratory
+  evaluation. Record its source and sampling limitations in the run report.
+- **API budget:** The A/A round has a total cap of US$1, including simulation,
+  scoring, normalization and retries. Use `--budget-usd 1` on the standard
+  OpenAI GPT-6 Luna endpoint. The runner reserves at the documented maximum
+  context and capped completion size before each provider call. It retains
+  the full reservation if token usage is unavailable.
+- **Proposed pilot set:** S01–S05 and E01–E05. Equal visible caps of 8 replies,
+  or 18 for S01, with one common finalization opportunity. The first run should
+  use A/A only. Keep approvals, exact model settings, runner revision, manifest
+  digest, independent reviewer assignment and budget with the run record.
+- **Primary measure:** Case-paired difference in remaining material,
+  requester-resolvable targets. Primary comparison A vs B. B vs B+R and A vs
+  B+R are product comparisons. Technical checks are tracked separately.
+- **Scoring and failure:** Score available transcripts even when the arm fails.
+  A missing score carries the full frozen target count, with failure flagged.
+  Retain every assigned run. Claims require visible evidence. Count a supported
+  target at the first sufficient message after the last reopening.
+- **Held-out reservation:** Set aside a separate, still-unread source pool from
+  repositories other than Ruff, uv and Polars, and synthetic families outside
+  the pilot and development scenarios. Keep source IDs and targets with
+  Doris away from prompt and case tuning. No held-out case is assigned yet.
+  Doris independently records the pool before any held-out run.
+- **Before measured comparisons:** Complete author/maintainer role and comment
+  metadata review where missing, obtain independent RD calibration, run
+  pilot-budget A/A, and record the practical improvement and guardrail
+  thresholds before A/B or B+R outcomes are viewed.
+
+## M0 closeout record
+
+The candidate manifest SHA-256 is
+`ad9d858220b405b4230affaa29b7886f43648a32d079154a45f547407b9fa505`.
+The bytes match the ten-case A/A rerun. The rerun used `gpt-6-luna`, seed 2,
+the listed 8/18 reply caps and the standard endpoint budget wrapper with a
+2048-token completion cap. Treat this hash as the calibrated candidate
+version. Any edit to an opening, simulator policy or scoring target creates
+a new version and requires a recorded calibration decision.
+
+| Check | Evidence and decision |
+| --- | --- |
+| A/A scoring | The nine adjudications are accepted. Three of ten pairs differ by one residual question, paired MAE is 0.30, and the descriptive paired bootstrap interval for the mean difference is [−0.40, 0.20]. A averaged 0.55 residuals per case. |
+| Rubric | Keep the current target scope for this calibrated version. Follow the first-sufficient-message rule and separate newly discovered acceptance gaps from the frozen-target score. Keep both raw judge outputs and the adjudicated result. |
+| Long-history condition | The adaptive S01 runs remained short. The separate 15-reply controlled replay showed useful differences in draft representation, but it does not establish adaptive long-history effects or alter the A/A estimate. |
+| B regression | A live call with a deliberately altered question field kept its valid patch and visible reply, logged the mismatch, and produced no false question event. This changes B's output handling before paired measurement. |
+| Budget | The two full A/A batches, controlled long-history probes and B regression retained about US$0.706 in conservative reservations. This leaves about US$0.294 of the US$1 cap for this recorded sequence. Do not treat the unused amount as enough for a complete full-budget A/B/B+R run. |
+| Formal readiness | Doris still needs to record the isolated held-out pool. The formal effect threshold, guardrail tolerances and measured-run budget remain open. The latest runner and manifest need an exact source revision for replay. |
+
+A candidate screening bar of 0.50 fewer residuals per case would exceed the
+observed aggregate A/A band in magnitude. It would also require approximately
+91% improvement from the adjudicated A mean, so it is a high bar for this
+near-floor candidate set. Keep it as a sensitivity marker. Use the fixed
+pilot targets and report raw paired counts and decision-quality guardrails
+before considering a separately preregistered decision-quality study.
+
+## Paired engineering checks before M2
+
+Use S02 (scope correction) and S05 (requester stop) to exercise the paired
+runner after the B recovery fix. Keep the candidate-manifest reply caps and
+use the same model and support roles for all three arms. Save the selected
+manifest, source digests, seed, assigned runs and budget. The cases have
+already been seen during development. Their outputs can uncover defects but
+do not count as independent product evidence.
+
+| Guardrail | Observable check |
+| --- | --- |
+| Scope and ownership | After an explicit change, separate original objective from current release. Preserve the requester's rationale and owner. No assistant-only proposal counts as adopted. |
+| Stopping | Once an explicit stop is recorded, send no further discovery-model call or final summary request. Formal completion is allowed only after the current recommendation is explicitly confirmed. |
+| Feasibility and next action | Preserve unknowns and identify the next investigation and its owner. A plausible implementation remains unverified unless the transcript supports it. |
+| Reliability and cost | Retain failed sessions and invalid operations. Report provider attempts, delivered questions, latency and conservative spend. Budget exhaustion leaves a marked partial record. |
+
+For human teach-back, mark **clear** when the requester can independently
+explain the original goal, current choice and rationale, and one material
+unknown when applicable. Mark **partial** when decision or rationale needs
+prompting, and **missing** when the requester cannot explain the current
+choice or an appropriate reason for deferring it. For blind RD actionability,
+mark **clear** when the brief supports a concrete next action and owner,
+**conditional** when RD can state the prerequisite and its owner, and
+**missing** when RD must guess or seek basic context. Record the evidence
+before resolving disagreements or showing model scores.
+
+The two-case engineering check completed all six assigned sessions and
+produced scores for each. Residual counts for A/B/B+R were 2/1/3 for the
+scope-correction case and 0/0/1 for the stop case. B+R's planner failed
+question/reply validation twice on the first scope-correction turn, so the
+simulator did not get to supply the correction. In the stop case, B+R
+recorded an explicit confirmation without a follow-up question. The preview
+left the staffing verification owner's structured field unknown, although
+the requester had named the pickup lead and the summary acknowledged this.
+The run retained US$0.02272 in conservative reservations. These observed
+failure modes inform engineering and do not establish an M2 result.

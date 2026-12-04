@@ -86,7 +86,11 @@ def propose_direct(
         check_action(proposal.action)
     except EXPECTED_FAILURES as error:
         return {"error": f"propose: {type(error).__name__}"}
-    return {"raw_patch": proposal.patch, "action": proposal.action}
+    return {
+        "raw_patch": proposal.patch,
+        "action": proposal.action,
+        "action_warning": proposal.action_warning,
+    }
 
 
 def chat_reply(
@@ -152,7 +156,10 @@ def plan_and_reply(
 
 def inconclusive(error: str, review: Review | None = None) -> DiscoveryGraphState:
     result = replace(review, verdict="inconclusive") if review else Review("inconclusive", "")
-    return {"review": result, "error": error}
+    state: DiscoveryGraphState = {"review": result, "error": error}
+    if review is not None:
+        state["review_before_plan_failure"] = review
+    return state
 
 
 def pause_reply(state: DiscoveryGraphState) -> DiscoveryGraphState:
@@ -235,7 +242,7 @@ def commit_turn(
     questions = base.questions
     question_events = base.question_events
     target_id = None
-    action_warning = None
+    action_warning = state.get("action_warning")
     target = action.target
     if target is not None:
         if target.kind == "item" and any(
@@ -286,6 +293,7 @@ def commit_turn(
         action_warning,
         tuple(state.get("model_attempts", ())),
         replace(action, target=TargetRef("item", target_id) if target_id else None),
+        state.get("review_before_plan_failure"),
     )
     session = sessions.get(state["session_id"], Session())
     sessions[state["session_id"]] = Session(

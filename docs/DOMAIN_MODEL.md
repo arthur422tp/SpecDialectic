@@ -66,6 +66,7 @@ class RequirementItem:
     verification: Verification
     verification_evidence_ids: tuple[str, ...]
     verification_owner: VerificationOwner | None
+    verification_owner_label: str | None  # requester-provided owner name or role
     revision: int                   # starts at 1
     # Optional for stance-applicable items only:
     decision_reason: str | None
@@ -153,6 +154,12 @@ For `invalid_status`, the optional `detail` identifies the specific domain
 rule, such as `category_stance_mismatch` or `verification_evidence_mismatch`.
 The broad reason stays stable for evaluation counts. Validator detail never
 contains the rejected model text or evidence.
+
+`verification_owner_label` preserves an explicitly stated person, team or
+role alongside the owner category. The label is optional for older drafts,
+requires an assigned owner category, and is cleared when that category
+changes without a replacement label. Cite the requester message in the
+item's evidence and display the label in the export when available.
 
 ### 4.3 Evidence freshness, corrections and no-op
 

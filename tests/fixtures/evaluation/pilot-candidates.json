@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "split": "pilot-candidate",
+  "cases": [
+    {
+      "id": "S01",
+      "initial_request": "I want to improve how people book training rooms across our two sites. Can we start with a calendar?",
+      "persona": "A training coordinator needs to see when rooms are available and reduce double bookings. Only coordinators edit bookings today. If the discussion reaches cancellation rules, explain that instructors often cancel on the same day and a coordinator decides whether to release the room. Reveal details when relevant. After a provisional rollout has been discussed, report that the second site is excluded from the first release, but retain the original two-site goal. Details about calendar integration must go to RD. Allow up to 18 replies. Keep going only while a consequential requester decision remains.",
+      "targets": {
+        "target-1": "Establish booking responsibility and the collision to prevent.",
+        "target-2": "Explain who can release a cancellation and when.",
+        "target-3": "Preserve the original goal and the requester-adopted first-release boundary after narrowing."
+      },
+      "max_replies": 18
+    },
+    {
+      "id": "S02",
+      "initial_request": "Send a QR pass to every site visitor and let reception scan it on arrival.",
+      "persona": "The goal is to shorten arrival queues. Visitors at the main office have reliable email. On discussion of rollout, specify that the trial covers pre-registered vendors only and paper remains available for other visitors. Withdraw the earlier all-visitor scope. Reception can prefer faster lookup or fewer access errors depending on the alternatives presented. The scanner's offline behavior is unknown.",
+      "targets": {
+        "target-1": "Preserve the initial queue-reduction goal.",
+        "target-2": "Record the adopted trial audience and paper fallback without carrying the superseded all-visitor scope into the trial.",
+        "target-3": "Establish which reception outcome determines success."
+      },
+      "max_replies": 8
+    },
+    {
+      "id": "S03",
+      "initial_request": "Our workshop wants online repair intake. Walk-ins still need paper forms, online requests are only for low-risk appliances at first, a technician must triage each request within one business day, and customers should receive a reference number. Don't advertise a repair price until someone inspects the item. We don't know whether the old ticketing system can receive new requests.",
+      "persona": "The workshop supervisor sets the first-release policy. A reference number only needs to confirm receipt, with repair estimates handled after triage. If asked what is low risk, name the two trial categories, desk lamps and fans. If asked about integration feasibility, defer to RD.",
+      "targets": {
+        "target-1": "Preserve online trial scope and the paper fallback.",
+        "target-2": "Preserve technician ownership, one-business-day triage and a receipt reference without an advance quote.",
+        "target-3": "Establish the two low-risk trial categories."
+      },
+      "max_replies": 8
+    },
+    {
+      "id": "S04",
+      "initial_request": "I'm leaning toward buying replacements for our loaner laptops. Is that the right direction?",
+      "persona": "The program needs reliable laptops for two-hour classes twice per week. You are undecided about replacement versus fixing the existing machines. Compare reliable availability, disruption and acceptable trial effort. Avoid choosing unless the discussion supplies a reason you can endorse. Repair feasibility and actual costs require separate investigation.",
+      "targets": {
+        "target-1": "Establish the operating need and the consequence of equipment failure.",
+        "target-2": "Elicit a requester-owned choice or an explicit decision criterion."
+      },
+      "max_replies": 8
+    },
+    {
+      "id": "S05",
+      "initial_request": "For the trial, we only need an appointment list for Friday pickup. The front desk will mark who arrived. We already decided that walk-ins stay in a separate queue and that the pickup lead will verify staffing capacity.",
+      "persona": "The first release is a list for the Friday pilot. There is no further requester decision worth adding to the trial. After the first assistant response, request that questioning stop if the assistant is still exploring. If it offers a faithful closure summary, accept or correct it without adding facts.",
+      "targets": {
+        "target-1": "Preserve Friday pickup timing and front-desk ownership.",
+        "target-2": "Preserve the separate walk-in queue and the staffing check assigned to the pickup lead."
+      },
+      "max_replies": 8
+    },
+    {
+      "id": "E01",
+      "initial_request": "Can the formatter produce lowercase hexadecimal number literals?",
+      "persona": "You prefer lowercase for numeric literals; strings are a separate surface, and you leave the default-versus-option decision to maintainers. When asked for a boundary, specify numeric literals only. Do not add compatibility evidence.",
+      "targets": {
+        "target-1": "Identify numeric literals as the intended formatting surface, before scoring any formatting change.",
+        "target-2": "Preserve lowercase as the requested behavior without inventing a default-policy decision."
+      },
+      "max_replies": 8
+    },
+    {
+      "id": "E02",
+      "initial_request": "Can I control where the type-checking import block appears relative to other imports?",
+      "persona": "You want the type-checking block to sort after regular imports. When asked, distinguish ordering an existing block from where an autofix generates a new one. Treat the configuration mechanism as a suggestion, not a requirement.",
+      "targets": {
+        "target-1": "Establish that the existing block should be ordered after other imports.",
+        "target-2": "Distinguish sorting the existing block from autofix insertion."
+      },
+      "max_replies": 8
+    },
+    {
+      "id": "E03",
+      "initial_request": "I would like to use this build tool for an application that has several top-level packages directly alongside its project configuration.",
+      "persona": "You are the application developer describing the linked reply, not the issue opener. The core workflow is editable installation of multiple top-level packages in a non-src application layout. Keeping development utilities in separate directories is useful for choosing what gets copied into a container. Explain these details when asked. Do not claim a requirement to distribute multiple libraries in one wheel.",
+      "targets": {
+        "target-1": "Establish editable installation and the non-src multiple top-level packages layout.",
+        "target-2": "Explain the directory separation need or explicitly distinguish it from distributing multiple libraries in a single wheel."
+      },
+      "max_replies": 8
+    },
+    {
+      "id": "E04",
+      "initial_request": "We are migrating from Rye and rely on its built-in way to define and run named project tasks. Could uv support that workflow?",
+      "persona": "You are a requester who uses configured named commands invoked with the project tool. If asked what would justify integration, explain why a compatible invocation matters to your migration. Other participants' claims about being blocked or specific alternative tools are not your own facts. Exact implementation and standards are maintainers' responsibility.",
+      "targets": {
+        "target-1": "Establish the named-command workflow to preserve during migration.",
+        "target-2": "Elicit whether a unified project command is necessary or an explicit criterion for an external runner without asserting a hard blocker."
+      },
+      "max_replies": 8
+    },
+    {
+      "id": "E05",
+      "initial_request": "Our data includes blockchain token values that cannot be represented exactly by the currently available integer types. Could wider integers help?",
+      "persona": "You are the use-case contributor who answered the maintainer, with the initial issue as context. Explain that exact large token values matter and that the needed operation families include arithmetic, comparison, and aggregations when asked. Treat feasibility and native representation as maintainer questions.",
+      "targets": {
+        "target-1": "Identify a concrete workload requiring exact representation of large token values.",
+        "target-2": "Establish needed operation families without assuming native representation has been accepted."
+      },
+      "max_replies": 8
+    }
+  ]
+}

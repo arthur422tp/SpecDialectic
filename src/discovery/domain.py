@@ -36,6 +36,7 @@ class NewItemFields(DomainType):
     verification: Verification = "not_applicable"
     verification_evidence_ids: tuple[Text, ...] = ()
     verification_owner: VerificationOwner | None = None
+    verification_owner_label: Text | None = None
     decision_reason: Text | None = None
     decision_reason_evidence_ids: tuple[Text, ...] = ()
 

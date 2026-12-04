@@ -2,8 +2,9 @@
 
 import http.client
 import json
+import re
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from math import isfinite
 from time import monotonic
 from typing import Literal, TypeVar
@@ -75,8 +76,22 @@ or proposed for an unsettled choice, and adopted or rejected only with explicit
 requester evidence in stance_evidence_ids. Leave stance_evidence_ids empty for
 other stances. All other item categories use stance "not_applicable".
 
+If revise_item changes category, content, or source of a proposition that is
+adopted, rejected, or reported_verified before or after the change, provide
+stance, stance_evidence_ids, verification, verification_evidence_ids, and
+verification_owner explicitly in changes. Set verification to "not_applicable",
+verification_evidence_ids to [], and verification_owner to null when no
+verification applies. Use current requester evidence for a changed human
+decision. If a changed proposition has an old or new decision reason, also
+send decision_reason and decision_reason_evidence_ids explicitly. Do not
+carry a reason or verification report forward unless evidence still supports it.
+
 For a pending check, write an open_question with verification "unverified" and
 verification_owner "pm", "rd", "external", or "unknown" as supported by the discussion.
+When the requester names a person, team or role as owner, copy that designation
+into verification_owner_label and cite its source. Use "external" for a named
+owner other than PM or RD, such as "pickup lead". Use "unknown" only when no
+owner is established. Never invent an owner label.
 Cite the request for the check in evidence_ids. The verification_evidence_ids must be empty for unverified
 items. Fill verification_evidence_ids only with requester messages explicitly
 reporting a completed verification, and set verification to "reported_verified"
@@ -154,9 +169,7 @@ class ActionOutput(DomainType):
 
     def to_action(self) -> Action:
         target = TargetRef(**self.target.model_dump()) if self.target else None
-        action = Action(self.reply, self.question, target, self.mode)
-        check_action(action)
-        return action
+        return Action(self.reply, self.question, target, self.mode)
 
 
 class ProposalOutput(DomainType):
@@ -236,8 +249,8 @@ def model_step(
         remaining = min(1 + int(retry_available), MAX_ATTEMPTS - len(attempts))
         if remaining <= 0:
             raise ValueError("Model attempt budget exhausted")
+        request = prompt
         for index in range(remaining):
-            request = prompt if index == 0 else prompt + "\nReturn valid JSON matching all constraints."
             started = monotonic()
             response = None
             error_type = None
@@ -254,6 +267,12 @@ def model_step(
                     http_status = error.status
                 if index == remaining - 1:
                     raise
+                request = prompt + "\nReturn valid JSON matching all constraints."
+                if detail == "question_missing_from_reply":
+                    request += (
+                        "\nWrite the main question once, then copy that exact sentence "
+                        "into both reply and question. Keep the wording and punctuation identical."
+                    )
             else:
                 return result
             finally:
@@ -269,9 +288,25 @@ def model_step(
     return run
 
 
+def match_question_whitespace(action: Action) -> Action:
+    if action.mode != "stop" and action.question is not None and action.question not in action.reply:
+        pattern = r"\s+".join(re.escape(word) for word in action.question.split())
+        match = re.search(pattern, action.reply)
+        if match:
+            return replace(action, question=match.group())
+    return action
+
+
 def parse_proposal(raw: str, _: DiscoveryGraphState) -> Proposal:
     output = ProposalOutput.model_validate_json(raw)
-    return Proposal(output.patch.model_dump(), output.action.to_action())
+    action = match_question_whitespace(output.action.to_action())
+    warning = None
+    if action.mode != "stop" and action.question is not None and action.question not in action.reply:
+        # The visible reply stands. Unmatched metadata cannot become a question event.
+        action = replace(action, question=None, target=None)
+        warning = "question_missing_from_reply"
+    check_action(action)
+    return Proposal(output.patch.model_dump(), action, warning)
 
 
 def parse_chat(raw: str, _: DiscoveryGraphState) -> Action:
@@ -306,7 +341,7 @@ def parse_review(raw: str, state: DiscoveryGraphState) -> Review:
 
 
 def parse_action(raw: str, state: DiscoveryGraphState) -> Action:
-    action = ActionOutput.model_validate_json(raw).to_action()
+    action = match_question_whitespace(ActionOutput.model_validate_json(raw).to_action())
     check_reviewed_action(action, state["review"], state["preview"])
     if state["review"].verdict == "converged" and action.mode != "summarize":
         raise ActionValidationError("convergence_requires_summary")
@@ -354,7 +389,8 @@ class ChatCompletionsModel:
     """One synchronous HTTP attempt against a configurable JSON-mode endpoint."""
 
     def __init__(
-        self, endpoint: str, model: str, *, api_key: str | None = None, timeout: float = 20
+        self, endpoint: str, model: str, *, api_key: str | None = None, timeout: float = 20,
+        max_completion_tokens: int | None = None,
     ):
         url = urlsplit(endpoint)
         if url.scheme not in ("http", "https") or not url.hostname or url.username or url.fragment:
@@ -369,6 +405,7 @@ class ChatCompletionsModel:
         self._model = model
         self._api_key = api_key
         self._timeout = timeout
+        self._max_completion_tokens = max_completion_tokens
 
     def __call__(self, instruction: str, context: str) -> str:
         return self.complete(instruction, context).text
@@ -382,14 +419,17 @@ class ChatCompletionsModel:
         headers = {"Content-Type": "application/json"}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
-        body = json.dumps({
+        payload = {
             "model": self._model,
             "messages": [
                 {"role": "system", "content": instruction},
                 {"role": "user", "content": context},
             ],
             "response_format": {"type": "json_object"},
-        })
+        }
+        if self._max_completion_tokens is not None:
+            payload["max_completion_tokens"] = self._max_completion_tokens
+        body = json.dumps(payload)
         path = url.path or "/"
         if url.query:
             path += f"?{url.query}"

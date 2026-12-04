@@ -52,6 +52,9 @@ def turn_fields(before: Snapshot, outcome: TurnOutcome) -> dict:
         "applied_operations": [json_value(op) for op in outcome.applied_operations],
         "rejected_operations": [json_value(op) for op in outcome.rejected_operations],
         "review": asdict(outcome.review) if outcome.review else None,
+        "review_before_plan_failure": (
+            asdict(outcome.review_before_plan_failure) if outcome.review_before_plan_failure else None
+        ),
         "action": asdict(outcome.action) if outcome.action else None,
         "questions": [asdict(event) for event in after.question_events[len(before.question_events):]],
         "action_warning": outcome.action_warning,

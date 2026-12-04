@@ -182,6 +182,83 @@ position to the original evidence after any reopening. These comparisons
 measure agreement on one synthetic development set. Independent human RD
 verification for held-out evaluation remains open.
 
+The subsequent ten-case A/A candidate run received a second AI blind review.
+The returned summary says 40 targets, but its table covers all 46 expected
+conversation-target rows. The two judges agreed on resolution for 44 of 46.
+Both disagreements concern the missing queue-reduction objective in S02:
+the original judge marked it unsupported and the second marked it unresolved.
+The visible transcript does not claim the objective was established, so
+unresolved is the better label. Both labels count as a residual clarification.
+Per-session residual counts and the paired MAE of 0.30 remained the same.
+For 10 of 41 jointly supported rows, the judges chose different resolution
+positions. One optional citation in the second review referred to a
+nonexistent message, while its cited requester message directly supported the
+finding. Keep resolution-position adjudication separate from endpoint counts.
+The run also had 13 simulator invalid-confirmation stops, so its A/A result
+does not establish the formal pilot threshold.
+
+After separating conversational acceptance from explicit draft confirmation,
+the same ten candidates were rerun at the 8/18 reply caps under the remaining
+shared US$1 budget. All 20 assigned sessions yielded scores and normalized
+briefs. Nineteen stopped at the requester's choice, and one ran into a repeated
+question/reply mismatch. No invalid-confirmation stops occurred. The paired
+MAE was 0.40, with six ties. S01 generated one and two requester replies,
+so the planned long-history stress condition remains unverified. The rerun
+reserved US$0.05856 at conservative rates. The two full batches together
+reserved US$0.12603. Retain the failed session and its prefix in the results.
+
+An external AI blind review of the rerun covered all 46 assigned target rows.
+Resolution status agreed on 41 rows. Four jointly supported rows had different
+resolution positions, and the blind review citations all refer to messages
+present in the packet. Scoring with the external review gives paired MAE 0.30
+instead of 0.40 with the initial judge.
+
+The five status differences have distinct causes. S04 combines operating need
+with the consequence of equipment failure. S01 combines the original goal
+with the adopted first-release boundary. E04 permits an explicit decision
+criterion, so invocation of existing named commands without rewriting can
+satisfy it without excluding external runners. The two S03 rows disagree
+about the missing start of the one-business-day SLA. That is a useful
+acceptance clarification, but the candidate target lists owner, duration,
+receipt and quote constraints without specifying the start event as a
+separate criterion. Keep it as a reported observation for this run.
+For the next protocol revision, annotate compound targets with explicit
+sufficiency criteria and decide which separate gaps count before scoring.
+Preserve both original rating sets. This external AI review is a sensitivity
+check and does not stand in for the independent RD adjudication.
+
+The user accepted all nine adjudication proposals. The adjudicated ratings
+are a separate record. Per-case A1 minus A2 residual differences were zero
+in seven cases, +1 in one, and −1 in two. The mean difference was −0.10,
+paired MAE 0.30, with a descriptive paired bootstrap interval of [−0.40,
+0.20] for the mean. The A runs averaged 0.55 residuals per case across the
+two replicates. Keep the practical threshold open while the long-history
+condition and low baseline residual rate are checked.
+
+In a separate long-history engineering probe, two A sessions received the
+same 15 scripted requester replies and a final summary request. The requester
+narrowed a two-site goal to a North-only first release midway through the
+sequence. Both final summaries retained the original goal, current scope,
+and the unverified RD integration check. Both prevented pending cancellations
+from freeing a room. One summary omitted the coordinator's authority to
+decide whether to release a room after confirmation. The AI summary grader
+passed that combined criterion anyway, so record the omission separately.
+One earlier response failed question-text validation twice. The scripted
+probe continued to preserve the intended history length. It is a controlled
+recall and summary check, separate from adaptive A/A and formal thresholds.
+
+A subsequent B/B+R replay used the same scripted history. Both final summaries
+passed the five checks after cancellation timing and release authority were
+scored separately. Both drafts preserved the North-only first release and
+the RD-owned, unverified sync check. B+R also kept the superseded two-site
+release as a rejected item. B made 24 provider attempts and recorded 12
+questions. B+R made 52 attempts and recorded 15 questions. Each had one
+failed turn and continued under the script. The failures were a question/reply
+mismatch in B, and an unknown item reference followed by an output-limit
+failure in B+R. The replay illustrates state preservation under a fixed
+history. It does not estimate live discussion burden or a multi-case
+treatment effect.
+
 ## 9. Performance and reproducibility
 
 Manifest: case/split/run/arm, model exact version/provider, prompt and schema revisions, seed/settings, attempt/time limits, visible cap, simulator/judge/normalizer versions, raw transcript and anonymized mapping, accepted/rejected ops, before/after states or reconstructable trace, findings, action, stop reason, token/call/time and failures. Store locally with access controls/redaction. No claims of exact deterministic inference. Report TTFT only meaningful user-visible text, no artificial progress; small-sample P95 descriptive. Do not expose traces or labels to other arms.

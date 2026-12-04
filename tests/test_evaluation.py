@@ -1,11 +1,89 @@
 import io
 import json
 import unittest
+from decimal import Decimal
 
-from discovery.evaluation import DevelopmentManifest, EvaluationCase, aggregate_aa, run_manifest, run_smoke
+from discovery.evaluation import BudgetExceeded, DevelopmentManifest, EvaluationCase, LunaBudget, aggregate_aa, run_manifest, run_smoke
+from discovery.llm import ModelResponse
 
 
 class EvaluationTests(unittest.TestCase):
+    def test_conversational_acceptance_closes_a_without_formal_completion(self):
+        case = EvaluationCase(id="accept", initial_request="We agreed on daily counts.",
+                              persona="Accept an accurate summary.", targets={"timing": "Daily counts."})
+        def discovery(*_):
+            return '{"reply":"Daily counts are agreed. Please confirm or correct."}'
+
+        def support(instruction, _payload):
+            if "Act as" in instruction:
+                return '{"reply":null,"stop_requested":false,"confirm_requested":true}'
+            if "Assess" in instruction:
+                return '{"ratings":[{"target_id":"timing","resolution":"supported","resolved_at_message_id":"m1","evidence_ids":["m1"]}]}'
+            return '{"brief":"Daily counts are agreed."}'
+
+        trace = io.StringIO()
+        report = run_smoke(discovery, support, trace, case=case, seed=2)
+        for run in report["runs"].values():
+            self.assertEqual(run["stop_reason"], "requester_stop")
+            self.assertEqual(run["status"], "paused")
+        rows = [json.loads(line) for line in trace.getvalue().splitlines()]
+        stops = [row for row in rows if row.get("control")]
+        self.assertEqual(len(stops), 2)
+        self.assertTrue(all(row["provider_attempt_count"] == 0 for row in stops))
+        self.assertTrue(all(row["simulator_acceptance_without_recommendation"] for row in stops))
+
+    def test_shared_budget_refuses_next_call_and_retains_unknown_usage(self):
+        calls = []
+        def complete(*args):
+            calls.append(args)
+            return ModelResponse("{}", 100, 10) if len(calls) == 1 else ModelResponse("{}")
+
+        budget = LunaBudget(complete, Decimal("0.40"))
+        budget("first", "{}")
+        self.assertEqual(budget.reserved, Decimal("0.00002750"))
+        budget("second", "{}")
+        with self.assertRaises(BudgetExceeded):
+            budget("third", "{}")
+        self.assertEqual(len(calls), 2)
+    def test_paired_manifest_scores_all_arms_and_explicitly_confirms_latest_summary(self):
+        case = EvaluationCase(id="timing", initial_request="We agreed on daily counts.",
+                              persona="Confirm an accurate draft.", targets={"timing": "Daily counts."})
+        manifest = DevelopmentManifest(version=1, split="synthetic-development", cases=(case,))
+
+        def discovery(instruction, context):
+            if "Independently evaluate" in instruction:
+                return '{"verdict":"converged","rationale":"Cadence is settled.","findings":[]}'
+            if "Follow the review" in instruction:
+                return '{"mode":"summarize","reply":"Daily counts are agreed."}'
+            if "Apply the following JSON schema" in instruction:
+                if "Direct" in instruction or "primary discussion action" in instruction:
+                    return '{"patch":{"operations":[]},"action":{"mode":"summarize","reply":"Daily counts are agreed."}}'
+                return '{"operations":[]}'
+            self.assertIsInstance(json.loads(context), list)
+            return '{"reply":"Daily counts are agreed."}'
+
+        def support(instruction, payload):
+            data = json.loads(payload)
+            if "Act as" in instruction:
+                if "Please confirm this draft" in data["transcript"][-1]["text"]:
+                    return '{"reply":null,"stop_requested":false,"confirm_requested":true}'
+                return '{"reply":null,"stop_requested":true}'
+            if "Assess" in instruction:
+                self.assertEqual(set(data), {"transcript", "targets"})
+                return '{"ratings":[{"target_id":"timing","resolution":"supported","resolved_at_message_id":"m1","evidence_ids":["m1"]}]}'
+            self.assertEqual(set(data), {"transcript"})
+            return '{"brief":"Daily counts are agreed."}'
+
+        trace = io.StringIO()
+        report = run_manifest(discovery, support, trace, manifest, seed=2, comparison="paired")
+        runs = report["cases"][0]["runs"]
+        self.assertEqual(set(runs), {"A", "B", "B+R"})
+        self.assertEqual(runs["B+R"]["stop_reason"], "confirmed_convergence")
+        self.assertEqual(runs["A"]["stop_reason"], "requester_stop")
+        self.assertEqual(report["comparisons"]["B vs B+R"]["mean"], 0)
+        rows = [json.loads(line) for line in trace.getvalue().splitlines()]
+        self.assertEqual(sum(row["event"] == "confirm" for row in rows), 1)
+
     def test_explicit_simulated_stop_skips_finalization_even_with_natural_stop_text(self):
         def discovery(_instruction, context):
             self.assertEqual(len(json.loads(context)), 1)

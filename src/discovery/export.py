@@ -67,6 +67,8 @@ def render_draft(snapshot: Snapshot) -> str:
                     else "Unverified"
                 )
                 owner = (item.verification_owner or "unknown").upper()
+                if item.verification_owner_label:
+                    owner = plain(item.verification_owner_label)
                 lines.append(f"  - Verification: {verification}. Owner: {owner}.")
             if item.decision_reason:
                 lines.append(f"  - Requester's reason: {plain(item.decision_reason)}")

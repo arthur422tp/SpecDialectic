@@ -38,12 +38,15 @@ M0 preparation and M1.1 mocks can proceed in parallel; freeze pilot settings bef
 - Three synthetic smoke cases cover a decision with an external verification
   owner, a scope correction and a requester stop. The
   [pilot shortlist](./PILOT_CASES.md) adds ten candidates and draft reference
-  targets. The formal pilot manifest still needs provenance review, a separate
-  held-out split and preregistration.
+  targets. Its provenance audit and machine-readable candidate manifest are
+  ready for review. The formal freeze still needs comment metadata where missing,
+  a separately held-out pool, independent RD calibration and preregistration.
 - The A/A engineering runner reads a versioned synthetic development manifest,
   records its hash and runs two fresh A sessions per case. It exercises adaptive
   simulation, blind transcript scoring, common normalization and paired noise
-  summaries. Formal pilot calibration and independent RD review remain pending.
+  summaries. The paired development mode runs A/B/B+R through the same case,
+  budget and scoring path, preserving failures and explicit confirmation.
+  Formal pilot calibration and independent RD review remain pending.
 - Step 0 has an exploratory convenience sample of 15 public maintainer
   clarifications from Ruff, uv and Polars, classified by one AI reviewer.
   Twelve were classified as requester-resolvable upfront and three as
@@ -67,12 +70,11 @@ M0 preparation and M1.1 mocks can proceed in parallel; freeze pilot settings bef
   and revision semantics, and binds human stance, verification and rationale
   to message evidence. Rejections keep their existing reason and report the
   specific status rule when applicable.
-- M1.3 already has a model adapter and runnable B/B+R graphs. The next
-  integration check is whether the model can distinguish a fact missing from
-  the validated draft from a fact missing from the conversation. Use the
-  validator detail to diagnose extraction and the visible transcript to decide
-  whether another requester question is warranted. The current follow-up
-  does not add a model pass or change the four-attempt cap.
+- M1.3 has a model adapter, runnable B/B+R graphs, structured reviewer findings
+  and required model-backed action modes. A targeted live API check distinguished
+  a recording gap from a consequential requester choice, and separately verified
+  B's action mode. The four-attempt cap remains. Multi-turn effectiveness is
+  evaluated in M2.
 
 ## 4. M2 and optional M3
 

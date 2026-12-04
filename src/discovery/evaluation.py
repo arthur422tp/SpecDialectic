@@ -1,8 +1,9 @@
-"""Run an A/A engineering check on a synthetic development manifest."""
+"""Run A/A or paired discovery checks on a synthetic development manifest."""
 
 import argparse
 import json
 import os
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from math import sqrt
 from pathlib import Path
@@ -10,24 +11,73 @@ from random import Random
 from statistics import mean, stdev
 from time import monotonic
 from typing import Literal, TextIO
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from pydantic import Field, model_validator
 
 from .domain import DomainType, Text
-from .llm import ChatCompletionsModel, ModelCall, ModelResponse, build_model_a, error_detail
-from .runner import private_file, record, turn_fields
+from .llm import ChatCompletionsModel, ModelCall, ModelResponse, error_detail
+from .runner import ARM_BUILDERS, private_file, record, turn_fields
 from .state import Snapshot
 
 
 FINALIZE = "Please summarize my goal, current choice and why, and what remains unknown."
+Comparison = Literal["aa", "paired"]
+ASSIGNMENTS = {
+    "aa": {"A1": "a", "A2": "a"},
+    "paired": {"A": "a", "B": "b", "B+R": "br"},
+}
+PAIRS = (("A", "B"), ("B", "B+R"), ("A", "B+R"))
+
+
+class BudgetExceeded(RuntimeError):
+    """No provider call was sent because its reservation would exceed the cap."""
+
+
+class LunaBudget:
+    """Sequential standard-tier OpenAI Luna session budget, in USD."""
+
+    OUTPUT_LIMIT = 2048
+    # Reserve at the maximum documented context and long-context prices.
+    INPUT_LIMIT = 1_050_000
+    INPUT_RATE = Decimal("0.00000020")
+    OUTPUT_RATE = Decimal("0.00000075")
+
+    def __init__(self, complete: ModelCall, limit: Decimal):
+        self.complete = complete
+        self.limit = limit
+        self.reserved = Decimal(0)
+
+    def __call__(self, instruction: str, context: str) -> str | ModelResponse:
+        maximum = self.INPUT_LIMIT * self.INPUT_RATE + self.OUTPUT_LIMIT * self.OUTPUT_RATE
+        if self.reserved + maximum > self.limit:
+            raise BudgetExceeded("Next provider request would exceed the API budget")
+        self.reserved += maximum
+        response = self.complete(instruction, context)
+        if isinstance(response, ModelResponse):
+            input_tokens, output_tokens = response.input_tokens, response.output_tokens
+            if (
+                input_tokens is not None and 0 <= input_tokens <= self.INPUT_LIMIT
+                and output_tokens is not None and 0 <= output_tokens <= self.OUTPUT_LIMIT
+            ):
+                self.reserved -= maximum - (
+                    input_tokens * self.INPUT_RATE + output_tokens * self.OUTPUT_RATE
+                )
+        return response
 SIMULATE = (
     "Act as the requester using the private persona and visible transcript. Respond "
     "naturally to the last assistant message, disclose relevant facts only, do not "
     "invent external facts, and maintain or revise choices consistently. Set "
     "stop_requested to true whenever you want the discussion to end, including "
     "when reply contains a farewell or a request to stop. For a stop, reply may "
-    "be null and must not introduce new requirements. Otherwise include a reply."
+    "be null and must not introduce new requirements. Use confirm_requested only "
+    "when the application offers the explicit draft confirmation control "
+    "'Please confirm this draft, or continue the discussion.' and you accept it "
+    "unchanged. Set stop_requested to false and reply to null in that case. "
+    "For an ordinary invitation to confirm or correct a recap, use stop_requested "
+    "if you accept and want to end, or reply with a correction if needed. "
+    "For ordinary discussion set both flags to false and include a reply."
 )
 JUDGE = (
     "Assess each reference target against the visible transcript. Mark it supported "
@@ -50,10 +100,13 @@ NORMALIZE = (
 class RequesterReply(DomainType):
     reply: Text | None
     stop_requested: bool
+    confirm_requested: bool = False
 
     @model_validator(mode="after")
     def reply_or_stop(self):
-        if self.reply is None and not self.stop_requested:
+        if self.confirm_requested and (self.stop_requested or self.reply is not None):
+            raise ValueError("Confirmation must be a standalone action")
+        if self.reply is None and not (self.stop_requested or self.confirm_requested):
             raise ValueError("A continuing requester needs a reply")
         return self
 
@@ -68,7 +121,7 @@ class EvaluationCase(DomainType):
 
 class DevelopmentManifest(DomainType):
     version: Literal[1]
-    split: Literal["synthetic-development"]
+    split: Literal["synthetic-development", "pilot-candidate"]
     cases: tuple[EvaluationCase, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -126,14 +179,15 @@ def validate_scores(
 
 def run_smoke(
     discovery: ModelCall, support: ModelCall, trace: TextIO, *,
-    case: EvaluationCase, seed: int,
+    case: EvaluationCase, seed: int, comparison: Comparison = "aa",
 ) -> dict:
-    order = ["A1", "A2"]
+    assignments = ASSIGNMENTS[comparison]
+    order = list(assignments)
     Random(seed).shuffle(order)
     runs = {}
     for run in order:
         session_id = uuid4().hex
-        graph = build_model_a(discovery)
+        graph = ARM_BUILDERS[assignments[run]](discovery)
         record(trace, session_id, run, "start", seed=seed, case_id=case.id,
                max_replies=case.max_replies)
 
@@ -165,11 +219,13 @@ def run_smoke(
                     elapsed_seconds=monotonic() - started,
                 )
 
-        def send(text=None, *, stop=False):
+        def send(text=None, *, stop=False, conversational_acceptance=False):
             before = graph.export_snapshot(session_id)
             started = monotonic()
             outcome = graph.turn(session_id, command="stop") if stop else graph.turn(session_id, text)
             details = {"requester_stop_text": text} if stop else {}
+            if conversational_acceptance:
+                details["simulator_acceptance_without_recommendation"] = True
             record(
                 trace, session_id, run, "turn", **turn_fields(before, outcome),
                 elapsed_seconds=monotonic() - started, **details,
@@ -178,6 +234,7 @@ def run_smoke(
 
         outcome = send(case.initial_request)
         stop_reason = "budget"
+        visible_replies = 0
         for _ in range(case.max_replies):
             if outcome.error or outcome.snapshot.status == "paused":
                 break
@@ -188,19 +245,40 @@ def run_smoke(
             if simulated is None:
                 stop_reason = "simulator_failure"
                 break
+            if simulated.confirm_requested:
+                recommendation = outcome.snapshot.recommendation
+                if recommendation is None:
+                    outcome = send(stop=True, conversational_acceptance=True)
+                    stop_reason = "requester_stop"
+                    break
+                confirmed = graph.confirm(session_id, recommendation)
+                stop_reason = "confirmed_convergence"
+                confirm_fields = {
+                    "status": confirmed.status, "reviewed_turn_id": recommendation.turn_id,
+                    "revision": confirmed.revision,
+                }
+                record(trace, session_id, run, "confirm", **confirm_fields)
+                break
             if simulated.stop_requested:
                 outcome = send(simulated.reply, stop=True)
                 stop_reason = "requester_stop"
                 break
             outcome = send(simulated.reply)
+            visible_replies += 1
         if stop_reason == "budget" and not outcome.error and outcome.snapshot.status == "exploring":
             outcome = send(FINALIZE)
         if outcome.error:
             stop_reason = "discovery_failure"
         elif outcome.snapshot.status == "paused":
-            stop_reason = "requester_stop"
+            if outcome.control_event is not None:
+                stop_reason = "requester_stop"
+            elif outcome.review and outcome.review.verdict in ("blocked", "inconclusive"):
+                stop_reason = outcome.review.verdict
+            else:
+                stop_reason = "assistant_stop"
 
-        transcript = visible(outcome.snapshot)
+        snapshot = graph.export_snapshot(session_id)
+        transcript = visible(snapshot)
         scores = support_call("judge", JUDGE, Scores, transcript=transcript, targets=case.targets)
         brief = support_call("normalize", NORMALIZE, Brief, transcript=transcript)
         # A failed judge is visible in the record. Count frozen targets as unresolved.
@@ -210,17 +288,25 @@ def run_smoke(
             "judge_error": scores is None,
             "normalizer_error": brief is None,
             "stop_reason": stop_reason,
+            "status": snapshot.status,
+            "adaptive_replies": visible_replies,
+            "questions": len(snapshot.question_events),
         }
         record(
             trace, session_id, run, "result", **runs[run],
             ratings=scores.model_dump(mode="json")["ratings"] if scores else None,
             brief=brief.brief if brief else None,
         )
-    difference = runs["A1"]["residual"] - runs["A2"]["residual"]
-    return {
-        "case_id": case.id, "seed": seed, "order": order, "runs": runs,
-        "aa": {"difference": difference, "mae": abs(difference), "rmse": abs(difference)},
-    }
+    result = {"case_id": case.id, "seed": seed, "order": order, "runs": runs}
+    if comparison == "aa":
+        difference = runs["A1"]["residual"] - runs["A2"]["residual"]
+        result["aa"] = {"difference": difference, "mae": abs(difference), "rmse": abs(difference)}
+    else:
+        result["differences"] = {
+            f"{left} vs {right}": runs[left]["residual"] - runs[right]["residual"]
+            for left, right in PAIRS
+        }
+    return result
 
 
 def aggregate_aa(differences: list[int], *, seed: int) -> dict:
@@ -247,21 +333,30 @@ def aggregate_aa(differences: list[int], *, seed: int) -> dict:
 
 def run_manifest(
     discovery: ModelCall, support: ModelCall, trace: TextIO,
-    manifest: DevelopmentManifest, *, seed: int,
+    manifest: DevelopmentManifest, *, seed: int, comparison: Comparison = "aa",
 ) -> dict:
     rng = Random(seed)
     cases = list(manifest.cases)
     rng.shuffle(cases)
     pairs = [
-        run_smoke(discovery, support, trace, case=case, seed=rng.randrange(2**32))
+        run_smoke(discovery, support, trace, case=case, seed=rng.randrange(2**32),
+                  comparison=comparison)
         for case in cases
     ]
-    return {
+    result = {
         "split": manifest.split,
         "seed": seed,
         "cases": pairs,
-        "aa": aggregate_aa([pair["aa"]["difference"] for pair in pairs], seed=seed),
+        "comparison": comparison,
     }
+    if comparison == "aa":
+        result["aa"] = aggregate_aa([pair["aa"]["difference"] for pair in pairs], seed=seed)
+    else:
+        result["comparisons"] = {
+            name: aggregate_aa([pair["differences"][name] for pair in pairs], seed=seed)
+            for name in pairs[0]["differences"]
+        }
+    return result
 
 
 def main() -> None:
@@ -269,6 +364,8 @@ def main() -> None:
     parser.add_argument("--trace", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=2)
+    parser.add_argument("--comparison", choices=ASSIGNMENTS, default="aa")
+    parser.add_argument("--budget-usd", type=Decimal)
     args = parser.parse_args()
     try:
         raw_manifest = args.manifest.read_bytes()
@@ -276,17 +373,38 @@ def main() -> None:
         endpoint = os.environ["DISCOVERY_MODEL_ENDPOINT"]
         model_name = os.environ["DISCOVERY_MODEL_NAME"]
         timeout = float(os.getenv("DISCOVERY_MODEL_TIMEOUT_SECONDS") or "20")
+        limit = args.budget_usd
+        if limit is not None:
+            if not limit.is_finite() or limit <= 0:
+                raise ValueError("Budget must be a finite positive USD amount")
+            url = urlsplit(endpoint)
+            if model_name != "gpt-6-luna" or (
+                url.scheme, url.netloc, url.path, url.query
+            ) != ("https", "api.openai.com", "/v1/chat/completions", ""):
+                raise ValueError("Budget mode supports standard OpenAI gpt-6-luna only")
         model = ChatCompletionsModel(
             endpoint, model_name, api_key=os.getenv("DISCOVERY_MODEL_API_KEY") or None,
             timeout=timeout,
+            max_completion_tokens=LunaBudget.OUTPUT_LIMIT if limit is not None else None,
         )
+        budget = LunaBudget(model.complete, limit) if limit is not None else None
+        complete = budget if budget is not None else model.complete
         with open(args.trace, "x", encoding="utf-8", opener=private_file) as trace:
-            record(trace, "synthetic-aa", "evaluation", "configuration",
+            record(trace, "synthetic-development", "evaluation", "configuration",
                    model=model_name, socket_timeout_seconds=timeout, seed=args.seed,
+                   comparison=args.comparison, budget_usd=str(limit) if limit is not None else None,
                    manifest_sha256=sha256(raw_manifest).hexdigest())
-            report = run_manifest(model.complete, model.complete, trace, manifest, seed=args.seed)
-            record(trace, "synthetic-aa", "evaluation", "summary", report=report)
-    except (KeyError, OSError, ValueError) as error:
+            try:
+                report = run_manifest(complete, complete, trace, manifest,
+                                      seed=args.seed, comparison=args.comparison)
+            except BudgetExceeded:
+                record(trace, "synthetic-development", "evaluation", "budget_stop",
+                       reserved_usd=str(budget.reserved))
+                raise
+            if budget is not None:
+                report["conservative_cost_usd"] = str(budget.reserved)
+            record(trace, "synthetic-development", "evaluation", "summary", report=report)
+    except (KeyError, OSError, ValueError, BudgetExceeded, InvalidOperation) as error:
         parser.error(str(error))
     print(json.dumps(report, ensure_ascii=False))
 

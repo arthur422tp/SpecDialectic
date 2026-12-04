@@ -2,6 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 
+from discovery.export import render_draft
 from discovery.llm import ChatCompletionsModel, build_model_b, build_model_br
 
 
@@ -95,6 +96,34 @@ class ModelDiscoveryTests(unittest.TestCase):
                          result.snapshot.items[0].id)
         self.assertEqual(result.action.mode, "clarify")
         self.assertEqual(result.action.target.id, result.snapshot.items[0].id)
+
+    def test_b_keeps_valid_patch_when_question_metadata_is_absent_from_reply(self):
+        def proposal(context):
+            return {"patch": extract(context), "action": {
+                "mode": "clarify", "reply": "Who reviews those numbers?",
+                "question": "Who is the audience?", "target": {"kind": "add_op", "id": "goal"},
+            }}
+
+        result = build_model_b(ScriptedModel(proposal)).turn("demo", "Track daily orders")
+        self.assertIsNone(result.error)
+        self.assertEqual(len(result.model_attempts), 1)
+        self.assertEqual(result.snapshot.revision, 1)
+        self.assertEqual(result.snapshot.items[0].content, "Track daily orders")
+        self.assertEqual(result.rejected_operations[0].op_id, "bad")
+        self.assertEqual(result.snapshot.question_events, ())
+        self.assertEqual(result.action_warning, "question_missing_from_reply")
+        self.assertIsNone(result.action.target)
+        self.assertIn("Who reviews those numbers?", result.response)
+
+    def test_b_records_question_verbatim_when_only_whitespace_differs(self):
+        model = ScriptedModel({
+            "patch": {"operations": []},
+            "action": {"mode": "clarify", "reply": "Who reviews\nthe report?",
+                       "question": "Who reviews the report?"},
+        })
+        result = build_model_b(model).turn("demo", "Track daily orders")
+        self.assertEqual(result.snapshot.questions, ("Who reviews\nthe report?",))
+        self.assertIsNone(result.action_warning)
 
     def test_br_reviews_validated_preview_and_requires_confirmation(self):
         model = ScriptedModel(
@@ -250,6 +279,52 @@ class ModelDiscoveryTests(unittest.TestCase):
         self.assertEqual(result.snapshot.status, "paused")
         self.assertEqual(result.snapshot.question_events, ())
         self.assertIsNone(result.snapshot.recommendation)
+
+    def test_br_normalizes_question_whitespace_before_review_guard(self):
+        def review(context):
+            return {"verdict": "continue", "rationale": "The audience is open.", "findings": [{
+                "description": "Audience is unknown.", "owner": "pm", "user_actionable": True,
+                "decision_impact": "Choose the audience.", "evidence_ids": [context["current_message"]["id"]],
+                "item_ids": [], "suggested_mode": "clarify",
+            }]}
+        model = ScriptedModel({"operations": []}, review, {
+            "mode": "clarify", "reply": "Who reviews\nthe report?", "question": "Who reviews the report?",
+        })
+        result = build_model_br(model).turn("demo", "Track orders.")
+        self.assertEqual(len(result.model_attempts), 3)
+        self.assertEqual(result.snapshot.questions, ("Who reviews\nthe report?",))
+
+    def test_br_mismatched_question_keeps_draft_and_validated_review_in_trace(self):
+        def review(context):
+            return {"verdict": "continue", "rationale": "The audience is open.", "findings": [{
+                "description": "Audience is unknown.", "owner": "pm", "user_actionable": True,
+                "decision_impact": "Choose the audience.", "evidence_ids": [context["current_message"]["id"]],
+                "item_ids": [], "suggested_mode": "clarify",
+            }]}
+        plan = {"mode": "clarify", "reply": "Does it export CSV?", "question": "Who needs this?"}
+        result = build_model_br(ScriptedModel(extract, review, plan, plan)).turn("demo", "Track orders.")
+        self.assertEqual(len(result.snapshot.items), 1)
+        self.assertEqual(result.review.verdict, "inconclusive")
+        self.assertEqual(result.review_before_plan_failure.verdict, "continue")
+        self.assertEqual(result.snapshot.questions, ())
+        self.assertNotIn("Does it export CSV?", result.response)
+        self.assertIsNone(result.snapshot.recommendation)
+
+    def test_br_preserves_named_verification_owner(self):
+        def patch(context):
+            return {"operations": [{"op": "add_item", "op_id": "check", "item": {
+                "category": "open_question", "content": "Verify staffing capacity.",
+                "source": "human", "evidence_ids": [context["current_message"]["id"]],
+                "verification": "unverified", "verification_owner": "external",
+                "verification_owner_label": "pickup lead",
+            }}]}
+        model = ScriptedModel(patch, {"verdict": "converged", "rationale": "Next owner is known.", "findings": []},
+                              {"mode": "summarize", "reply": "The pickup lead will check capacity."})
+        result = build_model_br(model).turn("demo", "The pickup lead will verify staffing capacity.")
+        (item,) = result.snapshot.items
+        self.assertEqual((item.verification_owner, item.verification_owner_label), ("external", "pickup lead"))
+        self.assertEqual(item.verification, "unverified")
+        self.assertIn("Owner: pickup lead.", render_draft(result.snapshot))
 
 
 class ChatCompletionsTests(unittest.TestCase):

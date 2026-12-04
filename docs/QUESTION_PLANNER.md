@@ -58,6 +58,16 @@ Model-backed B and B+R require `mode` in the selected action. The trace records
 that mode and the resolved item target after commit. STOP pauses the session and
 carries no substantive question. A keeps its conversation-only output format.
 
+For B's direct proposal, a whitespace-only mismatch in question metadata is
+resolved to the exact wording in the visible reply. If the wording does not
+match, the visible reply and independently valid patch operations are kept.
+The unmatched question and its target are discarded and the trace records
+`question_missing_from_reply`. B+R also accepts a whitespace-only mismatch.
+For different wording it keeps strict reviewed-action validation and uses the
+bounded retry. If the retry fails, it keeps the valid draft and traces the
+original review separately from the inconclusive outcome. It publishes no
+question or confirmation recommendation from the failed plan.
+
 ### 2.3 Direct policy
 
 A/B use the same core thinking-partner instructions: answer explicit request first, assess consequential next step, avoid unjustified repeat, distinguish unsupported facts from adoption, allow stop/defer and non-question discussion. B additionally reads state and emits patch. No C filters or extra critic calls in B. A should be competent at stopping and decision-guided discovery without typed state; do not make A/B artificially weaker than B+R.
