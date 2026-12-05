@@ -155,6 +155,13 @@ rule, such as `category_stance_mismatch` or `verification_evidence_mismatch`.
 The broad reason stays stable for evaluation counts. Validator detail never
 contains the rejected model text or evidence.
 
+The model-facing item schema lists the category and stance dependency using
+the same category and human-stance sets as the validator. Adoption and
+rejection require stance evidence. Other stances leave that evidence empty.
+An operating objective can be recorded while the choice of solution remains
+exploratory. Neither the schema nor the validator supplies missing human
+adoption evidence.
+
 `verification_owner_label` preserves an explicitly stated person, team or
 role alongside the owner category. The label is optional for older drafts,
 requires an assigned owner category, and is cleared when that category

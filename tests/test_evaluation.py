@@ -8,10 +8,22 @@ from pathlib import Path
 from unittest.mock import patch
 
 from discovery.evaluation import BudgetExceeded, DevelopmentManifest, EvaluationCase, LunaBudget, aggregate_aa, main, run_manifest, run_smoke
-from discovery.llm import ModelResponse
+from discovery.llm import ModelResponse, ModelResponseError
 
 
 class EvaluationTests(unittest.TestCase):
+    def test_reported_usage_on_failed_response_releases_unused_reservation(self):
+        audit = []
+        def incomplete(*_):
+            raise ModelResponseError("provider_output_limit", usage=ModelResponse("", 100, 2048))
+        budget = LunaBudget(incomplete, Decimal("0.25"))
+
+        for _ in range(2):
+            with self.assertRaisesRegex(ModelResponseError, "provider_output_limit"):
+                budget("instruction", "context", audit=lambda event, **fields: audit.append((event, fields)))
+        self.assertEqual(budget.reserved, Decimal("0.00311200"))
+        self.assertTrue(all(name == "provider_call" and fields["usage_reconciled"] for name, fields in audit))
+        self.assertEqual(audit[0][1]["output_tokens"], 2048)
     def test_budget_stop_retains_failed_attempt_and_writes_partial_summary(self):
         case = EvaluationCase(id="timing", initial_request="Daily counts.", persona="A requester.",
                               targets={"timing": "Daily counts."})

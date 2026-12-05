@@ -9,6 +9,8 @@ from uuid import uuid4
 from pydantic import TypeAdapter, ValidationError
 
 from .domain import (
+    HUMAN_STANCES,
+    STANCE_CATEGORIES,
     AddItem,
     AppliedOperation,
     NewItemFields,
@@ -22,8 +24,6 @@ from .domain import (
 from .state import DiscoveryGraphState, Message, Preview
 
 OPERATION = TypeAdapter(Operation)
-STANCE_CATEGORIES = {"requirement", "constraint", "decision"}
-HUMAN_STANCES = {"adopted", "rejected"}
 STANCE_FIELDS = {"stance", "stance_evidence_ids"}
 VERIFICATION_FIELDS = {
     "verification",

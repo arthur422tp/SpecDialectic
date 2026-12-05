@@ -3,7 +3,8 @@ import unittest
 from unittest.mock import patch
 
 from discovery.export import render_draft
-from discovery.llm import ChatCompletionsModel, build_model_b, build_model_br
+from discovery.domain import RequirementPatch
+from discovery.llm import ChatCompletionsModel, ModelResponse, ModelResponseError, build_model_b, build_model_br
 
 
 class ScriptedModel:
@@ -32,6 +33,39 @@ def extract(context):
 
 
 class ModelDiscoveryTests(unittest.TestCase):
+    def test_patch_schema_describes_stance_conditions_explicitly(self):
+        fields = RequirementPatch.model_json_schema()["$defs"]["NewItemFields"]
+        rule, evidence_rule = fields["allOf"]
+        self.assertEqual(set(rule["if"]["properties"]["category"]["enum"]),
+                         {"requirement", "constraint", "decision"})
+        self.assertEqual(rule["then"]["required"], ["stance"])
+        self.assertNotIn("not_applicable", rule["then"]["properties"]["stance"]["enum"])
+        self.assertEqual(rule["else"]["properties"]["stance"]["const"], "not_applicable")
+        self.assertEqual(set(evidence_rule["if"]["properties"]["stance"]["enum"]),
+                         {"adopted", "rejected"})
+        self.assertEqual(evidence_rule["then"]["required"], ["stance_evidence_ids"])
+        self.assertEqual(evidence_rule["else"]["properties"]["stance_evidence_ids"]["maxItems"], 0)
+    def test_reviewer_retries_truncation_with_usage_and_shorter_output_instruction(self):
+        scripted = ScriptedModel(
+            {"operations": []},
+            ModelResponseError("provider_output_limit", usage=ModelResponse("", 200, 2048)),
+            {"verdict": "converged", "rationale": "No further choice is needed.", "findings": []},
+            {"mode": "summarize", "reply": "The scope is settled."},
+        )
+        prompts = []
+
+        def model(instruction, context):
+            prompts.append(instruction)
+            return scripted(instruction, context)
+
+        result = build_model_br(model).turn("demo", "We agreed on the scope.")
+        first_review = result.model_attempts[1]
+        self.assertEqual((first_review.input_tokens, first_review.output_tokens), (200, 2048))
+        self.assertEqual(first_review.error_detail, "provider_output_limit")
+        self.assertIn("only the most consequential finding", prompts[2])
+        self.assertEqual(len(result.model_attempts), 4)
+        self.assertEqual(result.snapshot.status, "awaiting_confirmation")
+
     def test_pending_verification_preserves_request_and_owner(self):
         def model(instruction, context):
             context = json.loads(context)
@@ -332,6 +366,20 @@ class ModelDiscoveryTests(unittest.TestCase):
 
 
 class ChatCompletionsTests(unittest.TestCase):
+    @patch("discovery.llm.http.client.HTTPSConnection")
+    def test_truncated_response_retains_usage_without_exposing_partial_text(self, connect):
+        response = connect.return_value.getresponse.return_value.__enter__.return_value
+        response.status = 200
+        response.read.return_value = json.dumps({
+            "choices": [{"finish_reason": "length", "message": {"content": "partial private reply"}}],
+            "usage": {"prompt_tokens": 180, "completion_tokens": 2048},
+        }).encode()
+        model = ChatCompletionsModel("https://example.test/v1/chat/completions", "test-model")
+        with self.assertRaisesRegex(ModelResponseError, "provider_output_limit") as caught:
+            model.complete("Return JSON", "{}")
+        usage = caught.exception.usage
+        self.assertEqual((usage.input_tokens, usage.output_tokens), (180, 2048))
+        self.assertEqual(usage.text, "")
     @patch("discovery.llm.http.client.HTTPSConnection")
     def test_endpoint_sends_json_mode_request_and_returns_content(self, connect):
         connection = connect.return_value

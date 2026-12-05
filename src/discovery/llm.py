@@ -46,6 +46,10 @@ class ModelHTTPError(OSError):
 class ModelResponseError(ValueError):
     """The provider response was unusable for a named reason."""
 
+    def __init__(self, reason: str, *, usage: ModelResponse | None = None):
+        super().__init__(reason)
+        self.usage = usage
+
 
 def error_detail(error: Exception) -> str | None:
     if isinstance(error, ValidationError):
@@ -75,6 +79,15 @@ The requirement, constraint, and decision items need a stance: use exploring
 or proposed for an unsettled choice, and adopted or rejected only with explicit
 requester evidence in stance_evidence_ids. Leave stance_evidence_ids empty for
 other stances. All other item categories use stance "not_applicable".
+Treat an explicitly stated operating need separately from the possible solution.
+For example, reliable equipment for classes can be an objective with stance
+"not_applicable"; the undecided repair-versus-replace option is a decision
+with stance "exploring". Do not mark an option adopted merely because the
+operating need is clear.
+When an add or revision records an unsettled option, cite why it is unsettled
+in evidence_ids. If stance is exploring or proposed, leave stance_evidence_ids
+empty. In revise_item.changes, explicitly clear stance_evidence_ids to [] if
+changing away from adopted or rejected.
 
 If revise_item changes category, content, or source of a proposition that is
 adopted, rejected, or reported_verified before or after the change, provide
@@ -120,24 +133,19 @@ clarify an answerable uncertainty, compare alternatives, resolve_conflict betwee
 choices, answer the request, summarize a decision, defer a check to its owner, or
 stop without a follow-up question."""
 
-REVIEW = """Independently evaluate the validated preview and transcript. Consider
-whether another discussion action can meaningfully advance a decision the requester
-can influence. Return continue only with at least one user-actionable finding.
-Return blocked if an external impediment prevents useful progress or a useful
-next-step recommendation. Return converged if no worthwhile requester action
-remains and the draft can support a useful next step, including an outstanding
-RD check. Return inconclusive if the evidence is insufficient for reliable judgment.
+REVIEW = """Independently evaluate the validated preview and transcript. Use continue
+only for a worthwhile requester action supported by an actionable finding. Use
+blocked for an impediment that prevents a useful next step, converged when no
+worthwhile requester action remains and a next step is clear, or inconclusive
+when judgment is unreliable. A pending RD check can coexist with convergence.
 
-A fact already stated by the requester but missing from the validated preview is
-a draft-recording gap. Cite the original message, set user_actionable to false
-for that gap, and avoid asking the requester to repeat the fact. Also mark checks
-the requester cannot perform as non-actionable for them. Only mark an action
-user_actionable if it could advance a decision through new information,
-understanding, or a choice. Cite actual message IDs and only item IDs in the
-validated preview; use an empty item_ids list for a gap with no saved item.
-State the responsible owner, affected decision or next action, and a suggested
-mode where useful. Write a brief rationale without internal IDs. A convergence
-recommendation is provisional."""
+Return at most two findings, only those that affect the next action. Use one
+short sentence each for description, decision impact, and overall rationale.
+Cite only the minimum visible message IDs and relevant validated item IDs.
+Use empty item_ids if no item exists. A fact already stated but missing from
+the draft is a recording gap. Cite it, mark it non-actionable for the requester,
+and do not ask for it again. Also mark inaccessible checks non-actionable.
+Keep the owner explicit and use a suggested mode only when useful."""
 
 PLAN = """Follow the review using only the validated preview and transcript. Use only
 item targets from the preview. For questions, use a user-actionable finding and
@@ -265,6 +273,8 @@ def model_step(
                 detail = error_detail(error)
                 if isinstance(error, ModelHTTPError):
                     http_status = error.status
+                if isinstance(error, ModelResponseError) and error.usage is not None:
+                    response = error.usage
                 if index == remaining - 1:
                     raise
                 request = prompt + "\nReturn valid JSON matching all constraints."
@@ -273,6 +283,8 @@ def model_step(
                         "\nWrite the main question once, then copy that exact sentence "
                         "into both reply and question. Keep the wording and punctuation identical."
                     )
+                elif detail == "provider_output_limit" and stage == "review":
+                    request += "\nReturn only the most consequential finding and a one-sentence rationale."
             else:
                 return result
             finally:
@@ -439,10 +451,16 @@ class ChatCompletionsModel:
                 if response.status != 200:
                     raise ModelHTTPError(response.status)
                 data = json.loads(response.read())
+            usage = data.get("usage")
+            if not isinstance(usage, dict):
+                usage = {}
+            counts = ModelResponse(
+                "", token_count(usage.get("prompt_tokens")), token_count(usage.get("completion_tokens")),
+            )
             choice = data["choices"][0]
             message = choice["message"]
             if message.get("refusal"):
-                raise ModelResponseError("provider_refusal")
+                raise ModelResponseError("provider_refusal", usage=counts)
             finish_reason = choice["finish_reason"]
             if finish_reason != "stop":
                 code = {
@@ -451,17 +469,11 @@ class ChatCompletionsModel:
                     "tool_calls": "unexpected_tool_call",
                     "function_call": "unexpected_tool_call",
                 }.get(finish_reason, "provider_incomplete_response")
-                raise ModelResponseError(code)
+                raise ModelResponseError(code, usage=counts)
             content = message["content"]
             if not isinstance(content, str):
-                raise ModelResponseError("missing_provider_content")
-            usage = data.get("usage") or {}
-            if not isinstance(usage, dict):
-                usage = {}
-            return ModelResponse(
-                content, token_count(usage.get("prompt_tokens")),
-                token_count(usage.get("completion_tokens")),
-            )
+                raise ModelResponseError("missing_provider_content", usage=counts)
+            return replace(counts, text=content)
         except (http.client.HTTPException, KeyError, IndexError, AttributeError) as error:
             raise OSError("Invalid model endpoint response") from error
         finally:

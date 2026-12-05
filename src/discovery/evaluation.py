@@ -18,7 +18,7 @@ from uuid import uuid4
 from pydantic import Field, model_validator
 
 from .domain import DomainType, Text
-from .llm import ChatCompletionsModel, ModelCall, ModelResponse, error_detail
+from .llm import ChatCompletionsModel, ModelCall, ModelResponse, ModelResponseError, error_detail
 from .runner import ARM_BUILDERS, private_file, record, turn_fields
 from .state import Snapshot
 
@@ -64,11 +64,23 @@ class LunaBudget:
         retained = maximum
         reconciled = False
         error = None
+        detail = None
+        usage = None
         started = monotonic()
         try:
             response = self.complete(instruction, context)
             if isinstance(response, ModelResponse):
-                input_tokens, output_tokens = response.input_tokens, response.output_tokens
+                usage = response
+            return response
+        except Exception as failure:
+            error = type(failure).__name__
+            detail = error_detail(failure)
+            if isinstance(failure, ModelResponseError):
+                usage = failure.usage
+            raise
+        finally:
+            if usage is not None:
+                input_tokens, output_tokens = usage.input_tokens, usage.output_tokens
                 if (
                     input_tokens is not None and 0 <= input_tokens <= self.INPUT_LIMIT
                     and output_tokens is not None and 0 <= output_tokens <= self.OUTPUT_LIMIT
@@ -76,14 +88,9 @@ class LunaBudget:
                     retained = input_tokens * self.INPUT_RATE + output_tokens * self.OUTPUT_RATE
                     self.reserved -= maximum - retained
                     reconciled = True
-            return response
-        except Exception as failure:
-            error = type(failure).__name__
-            raise
-        finally:
             if audit is not None:
                 audit(
-                    "provider_call", error=error, input_tokens=input_tokens,
+                    "provider_call", error=error, error_detail=detail, input_tokens=input_tokens,
                     output_tokens=output_tokens, retained_usd=str(retained),
                     usage_reconciled=reconciled,
                     reserved_usd=str(self.reserved), elapsed_seconds=monotonic() - started,
@@ -245,6 +252,11 @@ def run_smoke(
             except (OSError, ValueError, TypeError) as failure:
                 error = type(failure).__name__
                 detail = error_detail(failure)
+                if isinstance(failure, ModelResponseError) and failure.usage is not None:
+                    usage = {
+                        "input_tokens": failure.usage.input_tokens,
+                        "output_tokens": failure.usage.output_tokens,
+                    }
                 return None
             finally:
                 record(

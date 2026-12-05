@@ -124,6 +124,11 @@ finding. Mark facts already supplied by the requester as non-actionable when
 the gap is in the saved draft. The Planner can acknowledge the omitted fact
 from the transcript and explain the next step without claiming it was saved.
 
+The reviewer prompt asks for up to two findings that affect the next action
+and a one-sentence rationale. If the provider truncates the response, the
+one permitted retry asks for only the most consequential finding. Reported
+token usage from an unusable response remains available for accounting.
+
 ### 5.2 Routing and stopping
 
 | Situation | Verdict / action |

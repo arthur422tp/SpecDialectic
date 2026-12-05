@@ -1,6 +1,6 @@
 """P0a semantic items and the typed proposal format."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -18,6 +18,8 @@ ItemCategory = Literal[
     "context",
 ]
 Stance = Literal["not_applicable", "exploring", "proposed", "adopted", "rejected"]
+STANCE_CATEGORIES = frozenset({"requirement", "constraint", "decision"})
+HUMAN_STANCES = frozenset({"adopted", "rejected"})
 Verification = Literal["not_applicable", "unverified", "reported_verified"]
 VerificationOwner = Literal["pm", "rd", "external", "unknown"]
 
@@ -27,6 +29,29 @@ class DomainType(BaseModel):
 
 
 class NewItemFields(DomainType):
+    model_config = ConfigDict(json_schema_extra={
+        "allOf": [{
+            "if": {"properties": {"category": {"enum": sorted(STANCE_CATEGORIES)}}},
+            "then": {
+                "properties": {"stance": {"enum": [
+                    stance for stance in get_args(Stance) if stance != "not_applicable"
+                ]}},
+                "required": ["stance"],
+            },
+            "else": {"properties": {"stance": {"const": "not_applicable"}}},
+        }, {
+            "if": {
+                "properties": {"stance": {"enum": sorted(HUMAN_STANCES)}},
+                "required": ["stance"],
+            },
+            "then": {
+                "properties": {"stance_evidence_ids": {"minItems": 1}},
+                "required": ["stance_evidence_ids"],
+            },
+            "else": {"properties": {"stance_evidence_ids": {"maxItems": 0}}},
+        }],
+    })
+
     category: ItemCategory
     content: Text
     source: Literal["human", "ai"]
