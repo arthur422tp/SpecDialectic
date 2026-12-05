@@ -12,18 +12,74 @@ from discovery.llm import ModelResponse, ModelResponseError
 
 
 class EvaluationTests(unittest.TestCase):
+    def test_manifest_routes_judge_and_normalizer_to_their_own_models(self):
+        case = EvaluationCase(id="timing", initial_request="Daily counts.",
+                              persona="A requester.", targets={"timing": "Daily counts."})
+        manifest = DevelopmentManifest(version=1, split="synthetic-development", cases=(case,))
+
+        def simulator(instruction, context):
+            self.assertIn("Act as", instruction)
+            self.assertEqual(set(json.loads(context)), {"persona", "transcript"})
+            return '{"reply":null,"stop_requested":true}'
+
+        def judge(instruction, context):
+            self.assertIn("Assess", instruction)
+            self.assertEqual(set(json.loads(context)), {"targets", "transcript"})
+            return '{"ratings":[{"target_id":"timing","resolution":"unresolved","resolved_at_message_id":null,"evidence_ids":[]}]}'
+
+        def normalizer(instruction, context):
+            self.assertEqual(set(json.loads(context)), {"transcript"})
+            return '{"brief":"Daily counts."}'
+
+        trace = io.StringIO()
+        result = run_manifest(
+            lambda *_: '{"reply":"Which days?"}', simulator, trace, manifest,
+            seed=2, judge=judge, normalizer=normalizer,
+        )
+        for run in result["cases"][0]["runs"].values():
+            self.assertEqual(run["stop_reason"], "requester_stop")
+            self.assertFalse(run["judge_error"])
+            self.assertFalse(run["normalizer_error"])
+
+    def test_split_model_cli_records_role_versions_and_caps_completions(self):
+        manifest = Path(__file__).parent / "fixtures/evaluation/aa-development.json"
+        endpoint = "https://example.test/v1/chat/completions"
+        env = {"DISCOVERY_MODEL_ENDPOINT": endpoint, "DISCOVERY_MODEL_NAME": "discovery-version"}
+        for role in ("requester", "judge", "normalizer"):
+            env[f"EVALUATION_{role.upper()}_MODEL_ENDPOINT"] = endpoint
+            env[f"EVALUATION_{role.upper()}_MODEL_NAME"] = f"{role}-version"
+        with tempfile.TemporaryDirectory() as directory:
+            trace = Path(directory) / "trace.jsonl"
+            with (
+                patch.dict("os.environ", env, clear=True),
+                patch("sys.argv", ["evaluation", "--manifest", str(manifest),
+                                   "--trace", str(trace), "--split-models"]),
+                patch("discovery.evaluation.ChatCompletionsModel") as client,
+                patch("discovery.evaluation.run_manifest", return_value={}) as run,
+                redirect_stdout(io.StringIO()),
+            ):
+                main()
+            config = json.loads(trace.read_text().splitlines()[0])
+        self.assertEqual(config["models"], {
+            role: f"{role}-version" for role in ("discovery", "requester", "judge", "normalizer")
+        })
+        self.assertEqual(client.call_count, 4)
+        self.assertTrue(all(call.kwargs["max_completion_tokens"] == 8192 for call in client.call_args_list))
+        self.assertIn("judge", run.call_args.kwargs)
+        self.assertIn("normalizer", run.call_args.kwargs)
+
     def test_reported_usage_on_failed_response_releases_unused_reservation(self):
         audit = []
         def incomplete(*_):
-            raise ModelResponseError("provider_output_limit", usage=ModelResponse("", 100, 2048))
+            raise ModelResponseError("provider_output_limit", usage=ModelResponse("", 100, 8192))
         budget = LunaBudget(incomplete, Decimal("0.25"))
 
         for _ in range(2):
             with self.assertRaisesRegex(ModelResponseError, "provider_output_limit"):
                 budget("instruction", "context", audit=lambda event, **fields: audit.append((event, fields)))
-        self.assertEqual(budget.reserved, Decimal("0.00311200"))
+        self.assertEqual(budget.reserved, Decimal("0.01232800"))
         self.assertTrue(all(name == "provider_call" and fields["usage_reconciled"] for name, fields in audit))
-        self.assertEqual(audit[0][1]["output_tokens"], 2048)
+        self.assertEqual(audit[0][1]["output_tokens"], 8192)
     def test_budget_stop_retains_failed_attempt_and_writes_partial_summary(self):
         case = EvaluationCase(id="timing", initial_request="Daily counts.", persona="A requester.",
                               targets={"timing": "Daily counts."})

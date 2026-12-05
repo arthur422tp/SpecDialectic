@@ -301,28 +301,110 @@ human adjudication. The proxy scores and reconciliation are
 
 ### Draft registration for a new measured pilot
 
-- Candidate cases S01–S05 and E01–E05 use the recorded manifest digest.
-  A vs B is primary. B vs B+R and A vs B+R are separate product comparisons.
-  All previously inspected proxy runs remain engineering evidence.
-- Start from the calibrated settings of standard OpenAI `gpt-6-luna`, seed 2,
-  8 requester replies per case (18 for S01), one common finalization
-  opportunity and a 2048-token completion cap. Record the exact deployed
-  model, prompt and schema sources, dependency lock, assignment order and
-  budget before running. The checked runner is based on
-  `117d8c5aed20111b703d7a567571048fcd3de15a`. The runtime source checksums in
-  `test-output/m2-ai-proxy-retry.WMwgfD/digests.txt` match the handoff workspace.
-  Recheck calibration if a scoring or exposure setting changes.
-- Apply the existing analysis rules for failures, decision fidelity, RD
-  actionability and severe guardrails. Record the first sufficient message
-  after reopening. Report all assignments, complete pairs and the
-  missing-output sensitivity. Report delivered questions, cost, latency and
-  failures separately.
-- Keep 0.50 fewer residuals per case as a sensitivity marker. It requires
-  approximately a 91% reduction from the adjudicated A mean of 0.55. Decide
-  the practical threshold after human calibration and before the formal
-  comparison. S01 reached 18 replies in one B+R proxy session. The A/A
-  adaptive long-history condition remains unverified.
-- The second engineering cap retains US$0.62562405, with US$0.37437595
-  remaining in conservative headroom. Record a separate cap for formal
-  measurement and specify provider cost, token, call and time limits for
-  the resource-matched comparison.
+Keep this registration in draft until the pending values below are recorded
+and approved. Use earlier proxy runs for engineering and calibration.
+
+| Item | Draft rule |
+| --- | --- |
+| Primary comparison | A vs B, paired by case. Positive means fewer residuals in B. |
+| Secondary comparison | B vs B+R, paired by case, to estimate the incremental effect of Reviewer. |
+| Product comparison | A vs B+R, paired by case. |
+| Pilot assignments | S01–S05 and E01–E05. Record the manifest digest, source revision, dependency lock, prompt and schema digests, seed 2 and generated assignment order. |
+| Conversation limits | Allow 8 requester replies, or 18 on S01. Give each arm the same single finalization opportunity at its reply cap. Honor explicit stops. Use an 8192-token completion cap for engineering and A/A calibration. Freeze the common cap before measured runs. |
+| Model roles | Keep Discovery fixed across arms. Use a Judge from a different model family. Fix the Requester Simulator and Common Normalizer across arms. Record the provider, exact deployed model version and parameters for each role. Rerun pilot-budget A/A with the frozen role configuration before measured comparisons. |
+| Failures | Keep every assigned run, including budget-blocked, invalid, interrupted and unstarted runs. Report complete pairs and the all-assignment failure sensitivity above. Report missing usage separately and retain its conservative reservation. |
+| Held-out primary comparison | Propose A vs B on the four sealed cases. Confirm before access. Keep the manifest and targets with the custodian until the comparison, settings, analysis rules and budget are frozen. |
+| Practical threshold | Choose the minimum paired mean decrease in residuals after human calibration and before viewing new measured comparisons. Keep 0.50 as a sensitivity marker. This is approximately 91% of the recorded adjudicated A baseline of 0.55. |
+| Guardrail tolerances | Propose zero added severe failures. Freeze acceptable paired changes in failed runs, extra questions, latency and interaction burden before comparing arms. A secondary improvement cannot override a primary tie or inconclusive result. |
+
+#### Cost and interaction measures
+
+Run the product comparison under the same visible reply allowance, then
+repeat B vs B+R under identical per-session Discovery limits for input and
+output tokens, provider attempts and elapsed time. Include extraction,
+review, proposal/planning and retries in these limits. Keep the simulator,
+judge and normalizer fixed across arms and account for their costs separately.
+Record the binding limit and retain partial runs when a limit is reached.
+Before any paid measured run, freeze the numeric limits, per-role USD caps,
+overall USD cap, provider pricing and conservative pre-call reservation rules.
+The engineering balance is separate from the measured budget.
+
+| Measure | Rule |
+| --- | --- |
+| Incremental cost per residual avoided | Report paired differences in input tokens, output tokens, provider attempts, USD and elapsed time alongside the residual difference. Divide the summed incremental cost by summed residuals avoided across the same pairs only when the net benefit is positive. Show the component deltas whenever the ratio is undefined. |
+| Cost per effective decision | Count each distinct consequential choice once per session when the requester adopts it and supplies a rationale supported by the transcript. Track explicit, reasoned deferrals separately. Divide total session cost by the number of effective decisions and show zero-decision sessions separately. |
+| Ineffective questions | Count delivered questions that repeat settled information, ask for a choice outside requester ownership, or ask for information that cannot affect an eligible decision. Review against the transcript prefix at the time of asking. Report counts and rates per delivered question and keep cases with no questions in the count analysis. |
+| Premature convergence | Flag an assistant-initiated conclusion or request for confirmation while a consequential in-scope requester decision still requires clarification. Tag requester-directed stops and resource exhaustion separately. Record message evidence and the unresolved target. |
+| Interaction burden | Record delivered questions, requester replies, time and any requester-directed stops. Ask human requesters after each session whether the interaction was worth the time and whether they would continue to answer another question. Report the responses alongside actual interaction counts. |
+
+#### Human calibration and disagreements
+
+Collect requester teach-back without showing the brief or model ratings.
+Have an independent human RD reviewer score anonymized briefs with the
+existing actionability rubric and provide evidence before seeing arm labels
+or model scores. Use a second blinded human rating on the overlapping
+transcript targets when checking model–human agreement. Save the original
+ratings and evidence, report agreement and disagreement counts, and resolve
+disputes with a blinded human adjudicator before unblinding. Retain
+unresolved disagreements and report the sensitivity to either rating. Keep
+RD actionability separate from the Judge's transcript residual scores.
+
+#### Engineering readiness and freeze checklist
+
+- Locked dependency sync and 57 local unit tests passed on the M1/M2
+  working tree based on `a754448`. Tests cover Reviewer truncation retry,
+  schema conditions and independent role routing. The minimal GitHub
+  Actions workflow runs the locked suite on pushes and pull requests.
+  [CI run #1](https://github.com/arthur422tp/SpecDialectic/actions/runs/47505223974)
+  passed on `codex/m1-ci` at `470a421`. That branch contains the main
+  baseline and the workflow. The 57-test evaluation working tree was
+  verified locally.
+- The authorized S04/S01 provider rerun scored all six assignments at
+  seed 2 with 57 provider attempts and US$0.04241080 in reconciled
+  conservative cost. The trace, manifest and source digests are in
+  `test-output/m1-provider.JmvI0z`. The previous DNS-only attempt remains
+  separately recorded as an unreconciled reservation.
+- S04 A/B/B+R residuals were 0/0/0 after 2/1/3 requester replies. B+R
+  reached requester stop without a provider error. B encountered two
+  output-limit responses and ended in discovery failure.
+- An isolated S04 B rerun at the 8192-token cap ended at requester stop
+  after two replies, with one residual and no failed provider calls.
+  The three proposal completions used 533, 1872 and 1664 output tokens.
+  Eight provider calls cost US$0.00669385 under the US$0.25 cap. The
+  generated case seed differed from the paired run because the manifest
+  contained only S04. All observed outputs also fit under 2048, so this
+  replay establishes that the earlier failure did not recur, without
+  isolating the effect of the cap. See
+  `test-output/s04-b-8192.L7YCGp/summary.json`.
+- S01 A/B/B+R residuals were 3/2/1 after 1/2/1 requester replies.
+  A and B reached requester stop and B+R reached confirmed convergence.
+  The adaptive run did not exercise the 18-reply cap.
+- The separately authorized controlled S01 replay used the same 15
+  fixed requester replies for B and B+R. Both processed the full history
+  without a failed turn. B returned the requested final summary. B+R
+  retained the North-only release, coordinator cancellation rules and
+  unverified RD-owned sync check in its last draft. The reservation guard
+  blocked its final summary request before transmission, so neither
+  final summary received a checklist rating. The partial trace records
+  67 provider attempts and US$0.12212355 in reconstructed conservative
+  cost under the US$0.33196515 cap. See
+  `test-output/m1-provider.JmvI0z/controlled/partial-summary.json`.
+- A separately authorized continuation reconstructed the B+R snapshot
+  from the recorded 15-reply history and ran its final turn with the
+  8192-token cap. The original B final summary was reused. The same
+  model checklist scored both summaries 5/5 on original goal, current
+  scope, RD verification, cancellation timing and cancellation authority.
+  B+R remained exploring after its summary, with open booking and scope
+  decisions. The continuation made five calls and cost US$0.01150330.
+  This controlled replay uses model checklist ratings and the two final
+  turns used different caps. The adaptive 18-reply condition remains
+  unverified. See
+  `test-output/m1-provider.JmvI0z/controlled/finalization-summary.json`.
+- The CLI supports separately configured roles for development. The existing
+  Luna USD budget covers the shared-model runner only. Before formal M2,
+  verify budget enforcement for all selected roles and resource limits, then
+  record the measured-run revision and model versions.
+- Obtain the human calibration ratings and freeze the practical threshold,
+  quantitative guardrail tolerances, numeric budgets and held-out primary
+  comparison before viewing new measured outcomes. No held-out material
+  was accessed for this draft.

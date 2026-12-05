@@ -140,8 +140,16 @@ and skips the final summary request. The judge receives the visible transcript a
 targets. The common brief receives only the transcript. The trace stores the
 manifest SHA-256 and seed for the case order. Use a new trace path for each
 run. The reported error metrics and paired bootstrap interval are descriptive
-for this development set. The same configured model serves all roles, and the
-run does not set a pilot threshold.
+for this development set. By default, the configured model serves all roles.
+
+For split-model development checks, add `--split-models`. Set
+`EVALUATION_REQUESTER_MODEL_ENDPOINT` and `EVALUATION_REQUESTER_MODEL_NAME`,
+and the corresponding variables with `JUDGE` and `NORMALIZER` in place of
+`REQUESTER`. Each role accepts its own optional `_MODEL_API_KEY`. The
+trace records all four configured model versions and the 8192-token
+completion limit. Choose a different model family for Judge and Discovery.
+The CLI checks that the configured names differ. The Luna-only USD budget
+requires shared-model mode.
 
 Accepting an ordinary recap ends the simulated conversation without formally
 completing a draft. A formal confirmation requires the latest application
@@ -154,7 +162,7 @@ residual-count differences for A vs B, B vs B+R and A vs B+R. A positive
 difference means the second arm has fewer residual clarifications.
 
 For standard OpenAI `gpt-6-luna`, add `--budget-usd 1` to share a US$1 cap
-across all model calls, including retries. This mode caps completions at 2048
+across all model calls, including retries. This mode caps completions at 8192
 tokens and reserves at conservative context and pricing limits before calls.
 The trace records each attempted provider call, reported usage, and retained
 reservation. If the next request cannot fit, the runner writes a partial

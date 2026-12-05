@@ -39,7 +39,7 @@ class BudgetExceeded(RuntimeError):
 class LunaBudget:
     """Sequential standard-tier OpenAI Luna session budget, in USD."""
 
-    OUTPUT_LIMIT = 2048
+    OUTPUT_LIMIT = 8192
     # Reserve at the maximum documented context and long-context prices.
     INPUT_LIMIT = 1_050_000
     INPUT_RATE = Decimal("0.00000020")
@@ -210,8 +210,10 @@ def validate_scores(
 def run_smoke(
     discovery: ModelCall, support: ModelCall, trace: TextIO, *,
     case: EvaluationCase, seed: int, comparison: Comparison = "aa",
+    judge: ModelCall | None = None, normalizer: ModelCall | None = None,
 ) -> dict:
     assignments = ASSIGNMENTS[comparison]
+    support_models = {"simulate": support, "judge": judge or support, "normalize": normalizer or support}
     order = list(assignments)
     Random(seed).shuffle(order)
     runs = {}
@@ -237,7 +239,7 @@ def run_smoke(
             detail = None
             try:
                 raw = call(
-                    support, stage,
+                    support_models[stage], stage,
                     prompt + "\nReturn JSON matching this schema:\n"
                     + json.dumps(schema.model_json_schema()),
                     json.dumps(context, ensure_ascii=False),
@@ -379,13 +381,14 @@ def aggregate_aa(differences: list[int], *, seed: int) -> dict:
 def run_manifest(
     discovery: ModelCall, support: ModelCall, trace: TextIO,
     manifest: DevelopmentManifest, *, seed: int, comparison: Comparison = "aa",
+    judge: ModelCall | None = None, normalizer: ModelCall | None = None,
 ) -> dict:
     rng = Random(seed)
     cases = list(manifest.cases)
     rng.shuffle(cases)
     pairs = [
         run_smoke(discovery, support, trace, case=case, seed=rng.randrange(2**32),
-                  comparison=comparison)
+                  comparison=comparison, judge=judge, normalizer=normalizer)
         for case in cases
     ]
     result = {
@@ -444,6 +447,8 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=2)
     parser.add_argument("--comparison", choices=ASSIGNMENTS, default="aa")
     parser.add_argument("--budget-usd", type=Decimal)
+    parser.add_argument("--split-models", action="store_true",
+                        help="Configure requester, judge and normalizer separately for development")
     args = parser.parse_args()
     try:
         raw_manifest = args.manifest.read_bytes()
@@ -452,6 +457,8 @@ def main() -> None:
         model_name = os.environ["DISCOVERY_MODEL_NAME"]
         timeout = float(os.getenv("DISCOVERY_MODEL_TIMEOUT_SECONDS") or "20")
         limit = args.budget_usd
+        if args.split_models and limit is not None:
+            raise ValueError("The Luna-only USD budget cannot cover separately configured model roles")
         if limit is not None:
             if not limit.is_finite() or limit <= 0:
                 raise ValueError("Budget must be a finite positive USD amount")
@@ -463,18 +470,37 @@ def main() -> None:
         model = ChatCompletionsModel(
             endpoint, model_name, api_key=os.getenv("DISCOVERY_MODEL_API_KEY") or None,
             timeout=timeout,
-            max_completion_tokens=LunaBudget.OUTPUT_LIMIT if limit is not None else None,
+            max_completion_tokens=LunaBudget.OUTPUT_LIMIT,
         )
         budget = LunaBudget(model.complete, limit) if limit is not None else None
         complete = budget if budget is not None else model.complete
+        models = dict.fromkeys(("discovery", "requester", "judge", "normalizer"), model_name)
+        requester = judge = normalizer = complete
+        if args.split_models:
+            role_calls = {}
+            for role in ("requester", "judge", "normalizer"):
+                prefix = f"EVALUATION_{role.upper()}_MODEL"
+                models[role] = os.environ[f"{prefix}_NAME"]
+                if role == "judge" and models[role] == model_name:
+                    raise ValueError("The configured judge model must differ from the discovery model")
+                role_calls[role] = ChatCompletionsModel(
+                    os.environ[f"{prefix}_ENDPOINT"], models[role],
+                    api_key=os.getenv(f"{prefix}_API_KEY") or None, timeout=timeout,
+                    max_completion_tokens=LunaBudget.OUTPUT_LIMIT,
+                ).complete
+            requester = role_calls["requester"]
+            judge = role_calls["judge"]
+            normalizer = role_calls["normalizer"]
         with open(args.trace, "x", encoding="utf-8", opener=private_file) as trace:
             record(trace, "synthetic-development", "evaluation", "configuration",
-                   model=model_name, socket_timeout_seconds=timeout, seed=args.seed,
+                   model=model_name, models=models, socket_timeout_seconds=timeout, seed=args.seed,
+                   max_completion_tokens=LunaBudget.OUTPUT_LIMIT,
                    comparison=args.comparison, budget_usd=str(limit) if limit is not None else None,
                    manifest_sha256=sha256(raw_manifest).hexdigest())
             try:
-                report = run_manifest(complete, complete, trace, manifest,
-                                      seed=args.seed, comparison=args.comparison)
+                report = run_manifest(complete, requester, trace, manifest,
+                                      seed=args.seed, comparison=args.comparison,
+                                      judge=judge, normalizer=normalizer)
             except BudgetExceeded:
                 record(trace, "synthetic-development", "evaluation", "budget_stop",
                        reserved_usd=str(budget.reserved))
