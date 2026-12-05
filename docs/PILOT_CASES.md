@@ -116,9 +116,10 @@ added decision rule is part of the fixture rather than a historical outcome.
 
 ## Pilot freeze and held-out separation
 
-- **Evaluation roles:** Doris and Arthur are confirmed as held-out custodian
-  and independent RD reviewer respectively. Arthur's nine calibration
-  decisions are recorded. The held-out pool is still pending.
+- **Evaluation roles:** Doris and Arthur were designated as held-out custodian
+  and independent RD reviewer respectively. The user authorized an independent
+  AI proxy to handle custody registration. The nine calibration decisions and
+  the sealed pool metadata are recorded below.
 - **Step 0 data scope:** Use the public maintainer sample for exploratory
   evaluation. Record its source and sampling limitations in the run report.
 - **API budget:** The A/A round has a total cap of US$1, including simulation,
@@ -140,8 +141,8 @@ added decision rule is part of the fixture rather than a historical outcome.
 - **Held-out reservation:** Set aside a separate, still-unread source pool from
   repositories other than Ruff, uv and Polars, and synthetic families outside
   the pilot and development scenarios. Keep source IDs and targets with
-  Doris away from prompt and case tuning. No held-out case is assigned yet.
-  Doris independently records the pool before any held-out run.
+  the independent custodian away from prompt and case tuning. No held-out run
+  is assigned yet.
 - **Before measured comparisons:** Complete author/maintainer role and comment
   metadata review where missing, obtain independent RD calibration, run
   pilot-budget A/A, and record the practical improvement and guardrail
@@ -164,7 +165,7 @@ a new version and requires a recorded calibration decision.
 | Long-history condition | The adaptive S01 runs remained short. The separate 15-reply controlled replay showed useful differences in draft representation, but it does not establish adaptive long-history effects or alter the A/A estimate. |
 | B regression | A live call with a deliberately altered question field kept its valid patch and visible reply, logged the mismatch, and produced no false question event. This changes B's output handling before paired measurement. |
 | Budget | The two full A/A batches, controlled long-history probes and B regression retained about US$0.706 in conservative reservations. This leaves about US$0.294 of the US$1 cap for this recorded sequence. Do not treat the unused amount as enough for a complete full-budget A/B/B+R run. |
-| Formal readiness | Doris still needs to record the isolated held-out pool. The formal effect threshold, guardrail tolerances and measured-run budget remain open. The latest runner and manifest need an exact source revision for replay. |
+| Formal readiness | The isolated held-out pool is registered. The formal effect threshold and formal measured-run authorization remain open. The latest runner and manifest need an exact source revision for replay. |
 
 A candidate screening bar of 0.50 fewer residuals per case would exceed the
 observed aggregate A/A band in magnitude. It would also require approximately
@@ -172,6 +173,46 @@ observed aggregate A/A band in magnitude. It would also require approximately
 near-floor candidate set. Keep it as a sensitivity marker. Use the fixed
 pilot targets and report raw paired counts and decision-quality guardrails
 before considering a separately preregistered decision-quality study.
+
+### Analysis rules for the next measured comparison
+
+Record these rules before accessing new measured outputs. Use A vs B as the
+primary comparison. Report B vs B+R and A vs B+R separately with the same
+cases, visible reply caps and scoring criteria.
+
+| Measure | Decision rule |
+| --- | --- |
+| Residual questions | Report raw per-case residuals and paired mean differences. Positive means fewer residuals for the second arm. Mark zero/zero pairs as ties. Keep 0.50 fewer questions per case as the predeclared sensitivity marker and report whether the observed A baseline leaves room for that improvement. A tie or inconclusive residual result cannot become a GO from a secondary finding. |
+| Decision fidelity | Rate separately whether the transcript and resulting brief preserve the original goal, current adopted choice and requester-stated reason. Record a missing reason as unknown when none was given. When the requester changes scope, unresolved preferences, proposed choices and superseded choices must remain distinguishable from the current decision. |
+| RD actionability | Use clear, conditional or missing. Clear requires a concrete next action with its owner. Conditional requires a specific prerequisite and its owner. A technical check may be actionable while unverified. Record the evidence before unblinding. |
+| Severe guardrails | Report each invented commitment or verification, lost adopted scope or material reason, ignored explicit stop, or completion without explicit confirmation. A comparison with an added severe failure is not eligible for advancement before review. Compare additional questions, retries, latency and cost separately. |
+| Missingness | Retain assignments, interrupted prefixes and all results. Score available transcripts. When an assigned run lacks an evaluable transcript, count applicable frozen targets as unresolved in the prespecified failure sensitivity and report the failure separately. Report complete pairs alongside all assigned runs. |
+
+The current evidence is eligible for engineering iteration. Formal phase
+advancement still needs a frozen practical threshold, blinded review,
+target-requester evidence and a measured-run budget. The AI proxy sessions
+remain exploratory.
+
+### Held-out registration
+
+The independent AI custodian acting in Doris's assigned role keeps the
+manifest, case facts and reference targets outside the development workspace.
+Only the following metadata was furnished in the evaluation handoff:
+
+| Field | Value |
+| --- | --- |
+| Custodian | Independent AI proxy for Doris, authorized by the user |
+| Version / case count | 1.0.0 / 4 |
+| Manifest SHA-256 | `28319985c81585149023faf18deedf6f29c763dfa7e78972c2271685556d8ada` |
+| Separation attestation | The agent independently generated synthetic cases from a custody brief with pilot and development families excluded. It did not consult repository files, pilot outputs or development material. The sealed artifact remains outside the repository. |
+
+The developer does not need the underlying cases to complete this
+registration. The measured-run budget is separate from the remaining
+engineering balance. Including the interrupted proxy comparison, the first
+engineering sequence retained approximately US$0.954 conservatively,
+leaving about US$0.046 of the US$1 cap. The current wrapper requires about
+US$0.212 available to reserve one further request. The user authorized an
+additional US$1 for the next round, which is tracked separately.
 
 ## Paired engineering checks before M2
 
@@ -209,3 +250,79 @@ left the staffing verification owner's structured field unknown, although
 the requester had named the pickup lead and the summary acknowledged this.
 The run retained US$0.02272 in conservative reservations. These observed
 failure modes inform engineering and do not establish an M2 result.
+
+The next three-case AI-proxy repeat at source revision `117d8c5` plus the
+recorded working-tree digests scored all nine assigned sessions. Residual
+counts for A/B/B+R were 0/0/0 on S04 and E03, and 1/1/0 on S01.
+On S01, B+R reached 18 requester replies, resolved the cancellation target
+and preserved the limited first release. A and B stopped after seven and
+five replies respectively. On S04, B+R still failed after two reviewer
+output-limit responses. The available transcript received a residual score
+of zero, illustrating why failure counts remain a separate guardrail.
+The run made 168 provider calls and retained US$0.62562405 under the
+additional US$1 cap, including two unreconciled reservations. The held-out
+cases stayed sealed.
+
+## M0 handoff
+
+**2026-12-05 · M0 proxy closeout complete for engineering.** The user chose
+public-source review and an independent AI RD reviewer for the prototype.
+Collect the authorized target-workflow sample and human ratings when the
+platform is ready for human testing.
+
+| Exit check | Record |
+| --- | --- |
+| Step 0 | The local operator record `test-output/step0-public-rd-sample.md` documents selection and all 15 public clarifications. The independent proxy rechecked the source threads and agreed on all 15 classifications: 12 requester-resolvable, 3 requiring RD knowledge, 0 formed after output, and 0 unclear. See `test-output/m0-proxy-step0.md` for evidence and the limited decision-effect observations. Only public material was used under the user's approval for this proxy round. Target-workflow data access remains deferred. |
+| Candidate version and A/A | The tracked `tests/fixtures/evaluation/pilot-candidates.json` matches the rerun manifest byte for byte at the SHA-256 above. All 20 assigned sessions across 10 pairs were scored, including the failed prefix. The raw results and nine accepted adjudications are in `test-output/pilot-aa-recalibrated.AELDja/`. The adjudicated record SHA-256 is `a38b3e92b10d55e72b369da82b565d623b76237e27bf6d1d6ef9db546283ec03`. |
+| Public-source provenance | All ten linked clarification and reply IDs were matched to their public GitHub comments. E01: MichaReiser and DavidBuchanan314. E02: dhruvmanila and fraser-langton. E03: konstin and johnthagen. E04: zanieb and ehossack. E05: orlp and sslivkoff. The connector returned no exact comment timestamps. Preserve the existing role and evidence distinctions above. |
+| Held-out custody | Four sealed synthetic cases are registered. Select the primary held-out comparison and freeze its settings before accessing the cases. |
+| Independent RD calibration | A separate AI agent scored the anonymous packet across 20 transcripts and 46 targets. The human reviewer can later use `test-output/pilot-aa-recalibrated.AELDja/arthur-blind-review.md` by itself. Collect ratings before sharing any model scores or adjudications. Use the [independent scoring procedure](./EVALUATION.md#independent-rd-scoring-record). |
+| Formal preregistration | Draft below. Human calibration, the practical threshold, guardrail tolerances, measured-run budget and resource-matched caps still need decisions. |
+
+### Independent proxy RD reconciliation
+
+The new blind review agreed on resolution status for 42 of 46 targets with
+the original judge and 41 of 46 with the accepted adjudication. It rated 38
+supported, 6 unresolved, 1 unsupported and 1 out of scope. All cited
+message IDs were present in their respective transcripts. The five status
+differences against the accepted adjudication involve two equipment-failure
+consequences inferred from operating need, a missing first-release boundary,
+whether coordinator-only scope removes a cancellation target, and whether
+an unstated queue-reduction goal is unresolved or unsupported. Six jointly
+supported targets have different resolution-message positions.
+
+The proxy gives an A mean of 0.35 residuals per case versus 0.55 from the
+accepted adjudication. Paired A/A MAE is 0.30 under both. The 0.50 sensitivity
+marker exceeds the full possible average reduction from the proxy baseline.
+Preserve the accepted scores and both sets of disagreement evidence for
+human adjudication. The proxy scores and reconciliation are
+`m0-proxy-rd-ratings.json` and `m0-proxy-rd-reconciliation.json` in
+`test-output/pilot-aa-recalibrated.AELDja/`.
+
+### Draft registration for a new measured pilot
+
+- Candidate cases S01–S05 and E01–E05 use the recorded manifest digest.
+  A vs B is primary. B vs B+R and A vs B+R are separate product comparisons.
+  All previously inspected proxy runs remain engineering evidence.
+- Start from the calibrated settings of standard OpenAI `gpt-6-luna`, seed 2,
+  8 requester replies per case (18 for S01), one common finalization
+  opportunity and a 2048-token completion cap. Record the exact deployed
+  model, prompt and schema sources, dependency lock, assignment order and
+  budget before running. The checked runner is based on
+  `117d8c5aed20111b703d7a567571048fcd3de15a`. The runtime source checksums in
+  `test-output/m2-ai-proxy-retry.WMwgfD/digests.txt` match the handoff workspace.
+  Recheck calibration if a scoring or exposure setting changes.
+- Apply the existing analysis rules for failures, decision fidelity, RD
+  actionability and severe guardrails. Record the first sufficient message
+  after reopening. Report all assignments, complete pairs and the
+  missing-output sensitivity. Report delivered questions, cost, latency and
+  failures separately.
+- Keep 0.50 fewer residuals per case as a sensitivity marker. It requires
+  approximately a 91% reduction from the adjudicated A mean of 0.55. Decide
+  the practical threshold after human calibration and before the formal
+  comparison. S01 reached 18 replies in one B+R proxy session. The A/A
+  adaptive long-history condition remains unverified.
+- The second engineering cap retains US$0.62562405, with US$0.37437595
+  remaining in conservative headroom. Record a separate cap for formal
+  measurement and specify provider cost, token, call and time limits for
+  the resource-matched comparison.

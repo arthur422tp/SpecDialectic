@@ -2,7 +2,7 @@
 
 - **Version:** 1.1.0
 - **Design release:** v1.1.0
-- **Status:** M1 prototype implemented; M0 evaluation preparation in progress
+- **Status:** M1 prototype implemented; M0 proxy closeout complete for engineering; human validation deferred
 - **Authority:** [SPEC.md](./SPEC.md) §10–11; [EVALUATION.md](./EVALUATION.md) controls protocol.
 
 ## 0. Scope lock
@@ -31,6 +31,14 @@ M0 preparation and M1.1 mocks can proceed in parallel; freeze pilot settings bef
 4. Build simulator, transcript judge, count, common normalizer, missing-output paths; calibrate on development. Run A/A and freeze aggregate noise-informed interpretation threshold. Recruit consenting novice requesters and blind RD for early pilot; no coaching or unauthorized data.
 
 ### M0 implementation status
+
+The [M0 handoff](./PILOT_CASES.md#m0-handoff) records the checked candidate
+version, A/A results, and remaining formal exit checks.
+
+The user approved public-source Step 0 review and independent AI RD scoring
+for the current prototype. Use those results for engineering iteration.
+The authorized workplace sample, human RD calibration and real-user pilot
+are deferred until the platform is ready for human testing.
 
 - A runs through the same CLI and model adapter as B and B+R. Its model context
   contains only the visible conversation. The shared trace format supports

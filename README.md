@@ -156,4 +156,7 @@ difference means the second arm has fewer residual clarifications.
 For standard OpenAI `gpt-6-luna`, add `--budget-usd 1` to share a US$1 cap
 across all model calls, including retries. This mode caps completions at 2048
 tokens and reserves at conservative context and pricing limits before calls.
-If the next request cannot fit, the trace records a budget stop.
+The trace records each attempted provider call, reported usage, and retained
+reservation. If the next request cannot fit, the runner writes a partial
+JSON report identifying completed, interrupted and unstarted assignments,
+records the blocked request in the trace, and exits with status 2.

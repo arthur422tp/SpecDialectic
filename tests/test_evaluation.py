@@ -1,13 +1,49 @@
 import io
 import json
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
 
-from discovery.evaluation import BudgetExceeded, DevelopmentManifest, EvaluationCase, LunaBudget, aggregate_aa, run_manifest, run_smoke
+from discovery.evaluation import BudgetExceeded, DevelopmentManifest, EvaluationCase, LunaBudget, aggregate_aa, main, run_manifest, run_smoke
 from discovery.llm import ModelResponse
 
 
 class EvaluationTests(unittest.TestCase):
+    def test_budget_stop_retains_failed_attempt_and_writes_partial_summary(self):
+        case = EvaluationCase(id="timing", initial_request="Daily counts.", persona="A requester.",
+                              targets={"timing": "Daily counts."})
+        manifest = DevelopmentManifest(version=1, split="synthetic-development", cases=(case,))
+        with tempfile.TemporaryDirectory() as directory:
+            manifest_path = Path(directory) / "manifest.json"
+            trace_path = Path(directory) / "trace.jsonl"
+            manifest_path.write_text(manifest.model_dump_json())
+            output = io.StringIO()
+            with (
+                patch.dict("os.environ", DISCOVERY_MODEL_ENDPOINT="https://api.openai.com/v1/chat/completions",
+                           DISCOVERY_MODEL_NAME="gpt-6-luna"),
+                patch("sys.argv", ["evaluation", "--manifest", str(manifest_path),
+                                   "--trace", str(trace_path), "--budget-usd", "0.25"]),
+                patch("discovery.evaluation.ChatCompletionsModel.complete", side_effect=TimeoutError) as complete,
+                redirect_stdout(output),
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                main()
+            self.assertEqual(stopped.exception.code, 2)
+            complete.assert_called_once()
+            report = json.loads(output.getvalue())
+            self.assertEqual(report["status"], "budget_stop")
+            self.assertEqual({r["status"] for r in report["assignments"]}, {"interrupted", "not_started"})
+            self.assertEqual(report["blocked_request"]["stage"], "discovery")
+            rows = [json.loads(line) for line in trace_path.read_text().splitlines()]
+            (call,) = [row for row in rows if row["event"] == "provider_call"]
+            self.assertEqual(call["error"], "TimeoutError")
+            self.assertFalse(call["usage_reconciled"])
+            self.assertEqual(call["retained_usd"], report["conservative_cost_usd"])
+            self.assertEqual(rows[-1]["report"], report)
+
     def test_conversational_acceptance_closes_a_without_formal_completion(self):
         case = EvaluationCase(id="accept", initial_request="We agreed on daily counts.",
                               persona="Accept an accurate summary.", targets={"timing": "Daily counts."})

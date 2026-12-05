@@ -31,6 +31,14 @@ def plain(text: str) -> str:
     return re.sub(r"([\\`*_\[\]~!|])", r"\\\1", text)
 
 
+def verification_note(item: RequirementItem) -> str | None:
+    if item.verification == "not_applicable" and item.category != "open_question":
+        return None
+    state = "Reported verified" if item.verification == "reported_verified" else "Unverified"
+    owner = item.verification_owner_label or (item.verification_owner or "unknown").upper()
+    return f"Verification: {state}. Owner: {owner}."
+
+
 def render_transcript(snapshot: Snapshot) -> str:
     lines = ["# Discovery transcript", ""]
     for message in snapshot.messages:
@@ -61,15 +69,8 @@ def render_draft(snapshot: Snapshot) -> str:
             stance = item.stance.replace("_", " ")
             if item.stance != "not_applicable":
                 lines.append(f"  - Decision state: {stance}")
-            if item.verification != "not_applicable" or item.category == "open_question":
-                verification = (
-                    "Reported verified" if item.verification == "reported_verified"
-                    else "Unverified"
-                )
-                owner = (item.verification_owner or "unknown").upper()
-                if item.verification_owner_label:
-                    owner = plain(item.verification_owner_label)
-                lines.append(f"  - Verification: {verification}. Owner: {owner}.")
+            if note := verification_note(item):
+                lines.append(f"  - {plain(note)}")
             if item.decision_reason:
                 lines.append(f"  - Requester's reason: {plain(item.decision_reason)}")
             elif item.category == "decision":

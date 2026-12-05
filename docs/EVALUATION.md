@@ -2,7 +2,7 @@
 
 - **Version:** 0.2.3
 - **Design release:** v1.1.0
-- **Status:** Proposed protocol, no empirical results
+- **Status:** Proposed formal protocol; exploratory calibration and engineering results recorded
 - **Date:** 2026-12-03
 - **Authority:** Experiment protocol and metrics. [SPEC.md](./SPEC.md) v0.4.3 controls scope; [ARCHITECTURE.md](./ARCHITECTURE.md), [DOMAIN_MODEL.md](./DOMAIN_MODEL.md), [QUESTION_PLANNER.md](./QUESTION_PLANNER.md) define contracts.
 
@@ -30,6 +30,13 @@ and `formed_after_output` when reviewing an output first created the question
 or preference. Use `unclear` when evidence does not distinguish these cases.
 Report counts for all four categories, the eligible denominator, exclusions,
 and annotator limitations. Keep any real-work rows out of Git.
+
+For the current prototype, the user approved a review of public maintainer
+clarifications and a separate blind AI reviewer for A/A calibration. Record
+those results as proxy evidence. The public sample supports rubric and
+opportunity exploration within the sampled threads. Human calibration and
+the authorized target-workflow sample will be collected at the human testing
+stage. See the [M0 handoff](./PILOT_CASES.md#m0-handoff).
 
 ## 2. Arms and order
 

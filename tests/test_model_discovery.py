@@ -325,6 +325,10 @@ class ModelDiscoveryTests(unittest.TestCase):
         self.assertEqual((item.verification_owner, item.verification_owner_label), ("external", "pickup lead"))
         self.assertEqual(item.verification, "unverified")
         self.assertIn("Owner: pickup lead.", render_draft(result.snapshot))
+        self.assertIn(
+            "Verification: Unverified. Owner: pickup lead.",
+            result.response.split("Saved draft", 1)[1],
+        )
 
 
 class ChatCompletionsTests(unittest.TestCase):

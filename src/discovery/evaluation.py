@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+from collections.abc import Callable, Iterable
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from math import sqrt
@@ -49,22 +50,44 @@ class LunaBudget:
         self.limit = limit
         self.reserved = Decimal(0)
 
-    def __call__(self, instruction: str, context: str) -> str | ModelResponse:
+    def __call__(
+        self, instruction: str, context: str, *,
+        audit: Callable[..., None] | None = None,
+    ) -> str | ModelResponse:
         maximum = self.INPUT_LIMIT * self.INPUT_RATE + self.OUTPUT_LIMIT * self.OUTPUT_RATE
         if self.reserved + maximum > self.limit:
+            if audit is not None:
+                audit("provider_blocked", reserved_usd=str(self.reserved), required_usd=str(maximum))
             raise BudgetExceeded("Next provider request would exceed the API budget")
         self.reserved += maximum
-        response = self.complete(instruction, context)
-        if isinstance(response, ModelResponse):
-            input_tokens, output_tokens = response.input_tokens, response.output_tokens
-            if (
-                input_tokens is not None and 0 <= input_tokens <= self.INPUT_LIMIT
-                and output_tokens is not None and 0 <= output_tokens <= self.OUTPUT_LIMIT
-            ):
-                self.reserved -= maximum - (
-                    input_tokens * self.INPUT_RATE + output_tokens * self.OUTPUT_RATE
+        input_tokens = output_tokens = None
+        retained = maximum
+        reconciled = False
+        error = None
+        started = monotonic()
+        try:
+            response = self.complete(instruction, context)
+            if isinstance(response, ModelResponse):
+                input_tokens, output_tokens = response.input_tokens, response.output_tokens
+                if (
+                    input_tokens is not None and 0 <= input_tokens <= self.INPUT_LIMIT
+                    and output_tokens is not None and 0 <= output_tokens <= self.OUTPUT_LIMIT
+                ):
+                    retained = input_tokens * self.INPUT_RATE + output_tokens * self.OUTPUT_RATE
+                    self.reserved -= maximum - retained
+                    reconciled = True
+            return response
+        except Exception as failure:
+            error = type(failure).__name__
+            raise
+        finally:
+            if audit is not None:
+                audit(
+                    "provider_call", error=error, input_tokens=input_tokens,
+                    output_tokens=output_tokens, retained_usd=str(retained),
+                    usage_reconciled=reconciled,
+                    reserved_usd=str(self.reserved), elapsed_seconds=monotonic() - started,
                 )
-        return response
 SIMULATE = (
     "Act as the requester using the private persona and visible transcript. Respond "
     "naturally to the last assistant message, disclose relevant facts only, do not "
@@ -187,7 +210,16 @@ def run_smoke(
     runs = {}
     for run in order:
         session_id = uuid4().hex
-        graph = ARM_BUILDERS[assignments[run]](discovery)
+        def call(model, stage, instruction, context):
+            if isinstance(model, LunaBudget):
+                def audit(event, **fields):
+                    record(trace, session_id, run, event, stage=stage, **fields)
+                return model(instruction, context, audit=audit)
+            return model(instruction, context)
+
+        graph = ARM_BUILDERS[assignments[run]](
+            lambda instruction, context: call(discovery, "discovery", instruction, context)
+        )
         record(trace, session_id, run, "start", seed=seed, case_id=case.id,
                max_replies=case.max_replies)
 
@@ -197,7 +229,8 @@ def run_smoke(
             error = None
             detail = None
             try:
-                raw = support(
+                raw = call(
+                    support, stage,
                     prompt + "\nReturn JSON matching this schema:\n"
                     + json.dumps(schema.model_json_schema()),
                     json.dumps(context, ensure_ascii=False),
@@ -359,6 +392,39 @@ def run_manifest(
     return result
 
 
+def partial_report(rows: Iterable[dict], manifest: DevelopmentManifest, comparison: Comparison) -> dict:
+    starts = {}
+    calls = {}
+    results = {}
+    blocked = None
+    for row in rows:
+        session_id, event = row["session_id"], row["event"]
+        if event == "start":
+            starts[row["case_id"], row["arm"]] = session_id
+        elif event == "provider_call":
+            calls[session_id] = calls.get(session_id, 0) + 1
+        elif event == "result":
+            results[session_id] = {
+                key: row[key] for key in ("residual", "stop_reason", "judge_error", "normalizer_error")
+            }
+        elif event == "provider_blocked":
+            blocked = row
+    assignments = []
+    for case in manifest.cases:
+        for arm in ASSIGNMENTS[comparison]:
+            session_id = starts.get((case.id, arm))
+            outcome = results.get(session_id)
+            assignments.append({
+                "case_id": case.id, "arm": arm, "session_id": session_id,
+                "status": "scored" if outcome else "interrupted" if session_id else "not_started",
+                "provider_calls": calls.get(session_id, 0), "result": outcome,
+            })
+    return {
+        "status": "budget_stop", "comparison": comparison, "split": manifest.split,
+        "assignments": assignments, "blocked_request": blocked,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--trace", type=Path, required=True)
@@ -400,13 +466,16 @@ def main() -> None:
             except BudgetExceeded:
                 record(trace, "synthetic-development", "evaluation", "budget_stop",
                        reserved_usd=str(budget.reserved))
-                raise
+                with args.trace.open(encoding="utf-8") as recorded:
+                    report = partial_report(map(json.loads, recorded), manifest, args.comparison)
             if budget is not None:
                 report["conservative_cost_usd"] = str(budget.reserved)
             record(trace, "synthetic-development", "evaluation", "summary", report=report)
-    except (KeyError, OSError, ValueError, BudgetExceeded, InvalidOperation) as error:
+    except (KeyError, OSError, ValueError, InvalidOperation) as error:
         parser.error(str(error))
     print(json.dumps(report, ensure_ascii=False))
+    if report.get("status") == "budget_stop":
+        raise SystemExit(2)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ from dataclasses import replace
 from typing import get_args
 
 from .domain import RequirementItem
+from .export import verification_note
 from .state import (
     Action,
     DiscoveryGraphState,
@@ -220,13 +221,15 @@ def commit_turn(
             status = "completed"
 
     if changed:
-        items = (
-            "\n".join(
-                f"- {item.content if isinstance(item, RequirementItem) else item}"
-                for item in preview.items
-            )
-            or "- (empty)"
-        )
+        lines = []
+        for item in preview.items:
+            if isinstance(item, RequirementItem):
+                lines.append(f"- {item.content}")
+                if note := verification_note(item):
+                    lines.append(f"  {note}")
+            else:
+                lines.append(f"- {item}")
+        items = "\n".join(lines) or "- (empty)"
         reply += f"\n\nSaved draft (revision {revision}):\n{items}"
 
     messages = base.messages + ((user_message,) if user_message else ())
