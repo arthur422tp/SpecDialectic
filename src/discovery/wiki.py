@@ -43,3 +43,19 @@ def session_wiki(snapshot, handoff):
             f"{plain(reply)}"
         ))
     return preview, concepts
+
+
+def daily_wiki(entries):
+    """Assemble one concept file per local date using append-only records."""
+    days = {}
+    labels = {"draft": "需求草稿", "rd_reply": "RD 回覆", "disposition": "需求方決定"}
+    for entry in entries:
+        day = entry["record_date"].isoformat()
+        timestamp = entry["recorded_at"].isoformat()
+        section = f"## {labels[entry['event_type']]} · 版本 {entry['draft_revision']}\n\n"
+        section += f"記錄時間 {timestamp}\n\n{entry['body']}"
+        days.setdefault(day, []).append(section)
+    return {
+        f"{day}.md": ("Session Journal", day, "\n\n".join(records))
+        for day, records in reversed(list(days.items()))
+    }

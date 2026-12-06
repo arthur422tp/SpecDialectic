@@ -153,6 +153,7 @@ class DiscoveryGraphState(TypedDict, total=False):
     public_sources: tuple[PublicSource, ...]
     public_lookup_approved: bool
     public_lookup_status: str
+    scoped_knowledge: dict[str, object]
     raw_patch: object
     preview: Preview
     review: Review

@@ -66,6 +66,15 @@ async function openWiki(scope, id, label) {
   get("wiki-title").textContent = label;
   get("wiki-read").textContent = wiki.body || "還沒有記錄。";
   get("wiki-body").value = wiki.body || "";
+  const history = get("wiki-days");
+  history.replaceChildren();
+  for (const day of wiki.days ?? []) {
+    const detail = element("details");
+    const body = element("div", day.body);
+    body.className = "review-text";
+    detail.append(element("summary", day.date), body);
+    history.append(detail);
+  }
   get("wiki-form").hidden = !wiki.can_edit;
   get("wiki-panel").hidden = false;
   get("wiki-panel").scrollIntoView({ block: "nearest" });

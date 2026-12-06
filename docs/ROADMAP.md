@@ -145,7 +145,7 @@ P1：獨立 RD Technical Review Graph、每個 Project 各自的 LLM Wiki、具�
 
 | 範圍 | 歸屬與內容 | 排程 |
 | --- | --- | --- |
-| Session LLM Wiki | 每個探索 session 各有一份 OKF 知識庫，隨多輪探索、需求改版和 RD 回覆累積。保留決策、理由、待驗證事項及原始證據引用，依 session 權限讀取。 | 已有唯讀投影與 OKF 匯出；持久版本、來源關聯與輪內檢索待實作。 |
+| Session LLM Wiki | 每個探索 session 各有一份 OKF 知識庫，隨多輪探索、需求改版和 RD 回覆累積。保留決策、理由、待驗證事項及原始證據引用，依 session 權限讀取。 | 已有持久化日誌與輪內檢索。每個有變更的台北日曆日匯出一份 OKF 文件。 |
 | Project LLM Wiki | 同一 Project 內跨 session 可重用的資料定義、規格、已驗證限制與決策。 | 保留 P1 目標，依專案重用情境啟動。 |
 | Global LLM Wiki（工作區共用） | 某家公司或合作團隊的規定、開發習慣與審查準則。以工作區為授權邊界，條目須有擁有者、適用範圍及人工批准。 | 在 Project 知識循環驗證後評估，未排期。 |
 

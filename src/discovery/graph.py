@@ -220,6 +220,7 @@ def build_br(
     repair: Callable[[DiscoveryGraphState], object] | None = None,
     lookup: Callable[[], tuple[PublicSource, ...]] | None = None,
     max_attempts: int = 4,
+    retrieve: Callable[[str], dict[str, object]] | None = None,
     control_intent: ControlIntent = recognize_control,
 ) -> DiscoveryGraph:
     sessions: dict[str, Session] = {}
@@ -229,14 +230,23 @@ def build_br(
     builder.add_node("plan_and_reply", partial(nodes.plan_and_reply, plan=plan))
     builder.add_node("compose_confirmation", partial(nodes.plan_and_reply, plan=plan))
     builder.add_node("explain_blockers", nodes.blocked_reply)
+    entry = "extract_patch"
+    if retrieve is not None:
+        def retrieve_knowledge(state: DiscoveryGraphState) -> DiscoveryGraphState:
+            message = state["user_message"]
+            return {"scoped_knowledge": retrieve(message.text if message else "")}
+
+        entry = "retrieve_knowledge"
+        builder.add_node(entry, retrieve_knowledge)
+        builder.add_edge(entry, "extract_patch")
     if lookup is None:
-        route_after_load(builder, "extract_patch")
+        route_after_load(builder, entry)
     else:
         builder.add_conditional_edges(
             "load_context",
             lambda state: "lookup" if state.get("public_lookup_approved")
             else "pause" if state.get("control_event") else "extract",
-            {"lookup": "lookup_public_information", "pause": "pause", "extract": "extract_patch"},
+            {"lookup": "lookup_public_information", "pause": "pause", "extract": entry},
         )
     route_on_error(builder, "extract_patch", "validate_patch")
     route_on_error(builder, "validate_patch", "review_discovery")

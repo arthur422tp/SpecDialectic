@@ -124,21 +124,18 @@ Cross-scope promotion and richer retrieval remain later work as defined by
 The P0a evaluation and the later formal dual-gate acceptance remain defined
 in SPEC and ROADMAP.
 
-## 7. Next knowledge slice: iterative Session OKF
+## 7. Daily Session OKF and scoped retrieval
 
-**Status:** Planned. The current Session Wiki renders from the committed draft
-and RD reply on request. The export is an OKF bundle. The app currently supplies
-whole published Project and workspace rule bodies as context. Per-concept
-version storage and a LangGraph retrieval node are pending.
+Each session has one dated OKF journal concept per Taipei calendar day with
+recorded activity. PostgreSQL appends timestamped draft changes, published
+RD replies and requester dispositions. Each record identifies the draft or
+submitted revision. Earlier days and same-day changes remain available.
+The latest draft and submitted snapshot still have their own lifecycle.
 
-1. Store versioned Session concepts and source references in PostgreSQL.
-   Build updates from committed messages, decisions, revisions and published
-   RD replies. Preserve prior versions and their evidence when choices change.
-2. Add a bounded retrieval node that returns relevant, labeled Session,
-   Project and Global concepts for the authorized turn. Supply these results
-   to extraction, review and planning.
-3. Verify an iterative case across restart. Record an initial decision and
-   rationale, revise it using later evidence, then retrieve the new decision
-   with its source. Confirm the earlier decision remains auditable, the
-   submitted snapshot remains stable, and an unrelated session cannot
-   retrieve either version.
+Discovery retrieves recent relevant entries from the same session and
+loads the applicable Project and workspace rules before extraction. The
+first implementation ranks the most recent 40 entries with lexical overlap
+and supplies up to three excerpts as historical reference. The RD journal
+excludes requester draft changes made after submission. Older platform
+sessions can still export their existing snapshot. Journal entries begin
+when this feature records a new event.

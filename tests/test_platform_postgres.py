@@ -13,7 +13,7 @@ from zipfile import ZipFile
 import psycopg
 from psycopg import sql
 
-from discovery.platform_db import migrate, provision_account
+from discovery.platform_db import connect, migrate, provision_account
 from discovery.platform_web import PlatformServer
 
 
@@ -40,6 +40,16 @@ class PlatformPostgresTests(unittest.TestCase):
         class Model:
             def complete(self, prompt, raw):
                 context = json.loads(raw)
+                current = context.get("current_message") or {}
+                if current.get("text") == "Recall daily counts":
+                    knowledge = context["scoped_knowledge"]
+                    if not (
+                        knowledge["session_history"]
+                        and "Daily counts" in knowledge["session_history"][0]["excerpt"]
+                        and knowledge["project_rules"] == "Project convention"
+                        and knowledge["global_workspace_rules"] == "Release rules"
+                    ):
+                        raise AssertionError("Scoped knowledge was not retrieved")
                 if "Rewrite the RD notes" in prompt:
                     return '{"reply":"RD 確認已收到。"}'
                 if "Independently evaluate" in prompt:
@@ -110,6 +120,14 @@ class PlatformPostgresTests(unittest.TestCase):
             self.assertEqual(request("wiki_view", rd, id=session, scope="session")[0], 403)
             status, draft, _ = request("explore", owner, id=session, command={"action": "message", "text": "Daily counts"})
             self.assertEqual(status, 200, draft)
+            # Place the first day in the previous Taipei calendar day.
+            with connect() as db:
+                db.execute("UPDATE session_wiki_entries SET recorded_at = recorded_at - interval '1 day' WHERE session_id = %s",
+                           (session,))
+            status, recalled, _ = request("explore", owner, id=session, command={
+                "action": "message", "text": "Recall daily counts",
+            })
+            self.assertEqual(status, 200, recalled)
             self.assertEqual(request("handoff", owner, id=session, revision=draft["revision"])[0], 200)
             self.assertEqual(request("rd_rewrite", rd, id=session, notes="Report available")[0], 200)
             self.assertIsNone(request("rd_view", rd, id=session)[1]["reply"])
@@ -125,11 +143,17 @@ class PlatformPostgresTests(unittest.TestCase):
             self.assertEqual(request("explore", owner, id=session, command={
                 "action": "review_decision", "decision": "accepted",
             })[1]["handoff"]["decision"], "accepted")
+            days = request("wiki_view", rd, scope="session", id=session)[1]["days"]
+            self.assertEqual(len(days), 2)
+            self.assertIn("每日可更新", days[0]["body"])
+            self.assertIn("已採納 RD 回覆", days[0]["body"])
+            self.assertIn("Daily counts", days[1]["body"])
             status, bundle, _ = request("wiki_download", rd, scope="session", id=session)
             self.assertEqual(status, 200)
             with ZipFile(io.BytesIO(bundle)) as archive:
                 self.assertIn('okf_version: "0.3"', archive.read("index.md").decode())
                 self.assertIn("Daily counts", archive.read("discovery.md").decode())
+                self.assertIn("記錄時間", archive.read(days[1]["date"] + ".md").decode())
         finally:
             stop(server, thread)
 

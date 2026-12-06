@@ -248,21 +248,18 @@ as OKF bundles. Published Project and workspace rules are scoped references
 for the Discovery graph. [ROADMAP §3.1](./ROADMAP.md#31-scope-and-requirements-from-spec-54-fr-010--fr-011)
 defines the Session, Project and workspace-wide knowledge boundaries.
 
-### 6.2 Iterative Session OKF and retrieval (planned)
+### 6.2 Daily Session OKF and retrieval
 
-A discovery session owns one OKF bundle throughout its lifecycle. A new
-discussion turn or draft revision can update its concepts without creating
-a new session. PostgreSQL stores durable concept versions, source references,
-scope and status. A stable concept identifier ties successive versions
-together. A correction or a changed choice supersedes the previous version
-and preserves its original evidence and history. The conversation, submitted
-revision and published RD response remain the authoritative records. An OKF
-export packages the authorized concepts and their available evidence links.
+A discovery session owns one OKF bundle with a journal concept for each
+Taipei calendar day with recorded activity. PostgreSQL appends timestamped
+records for committed draft changes, published RD replies and requester
+dispositions. Multiple events on the same day appear in one dated file.
+Later updates preserve earlier entries and their original message evidence.
+The conversation, submitted revision and published reply remain authoritative.
 
 A bounded LangGraph retrieval node runs after loading the session and before
-extraction on a substantive turn. It selects relevant current concepts for
-the current Session, its Project and its workspace-wide Global scope, and
-passes labeled results with their evidence references to extraction, review
+extraction on a substantive turn. It selects recent relevant Session excerpts and loads the current Project
+and workspace-wide Global rules. It passes them as labeled reference context to extraction, review
 and planning. The RD view remains bounded by the submitted snapshot and its
 published review. Do not retrieve another session's private concepts or let
 retrieved content substitute for requester adoption or RD verification.
