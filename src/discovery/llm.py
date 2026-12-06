@@ -12,12 +12,11 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, ValidationError
 
-from .transport import upstream_connection
 from .control import ControlIntent, recognize_control
 from .domain import DomainType, RequirementItem, RequirementPatch, Text
-from .public_lookup import PublicSource
 from .graph import DiscoveryGraph, build_a, build_b, build_br
 from .nodes import ActionValidationError, check_action, check_reviewed_action
+from .public_lookup import PublicSource
 from .state import (
     Action,
     DiscoveryFinding,
@@ -31,6 +30,8 @@ from .state import (
     TargetRef,
     Verdict,
 )
+from .transport import upstream_connection
+
 
 @dataclass(frozen=True)
 class ModelResponse:
