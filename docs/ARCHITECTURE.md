@@ -25,7 +25,7 @@ The two reviewer responsibilities are intentionally distinct. Discovery Reviewer
 
 ```mermaid
 flowchart LR
-  U[CLI / experiment runner] --> T[Turn service]
+  U[CLI / experiment runner / pilot web] --> T[Turn service]
   T --> A[Strong chat A]
   T --> B[Discovery graph B or B+R]
   A --> L[Common model adapter]
@@ -40,7 +40,7 @@ flowchart LR
   N --> RD[Blind RD reviewer]
 ```
 
-Turn service selects an arm from server-controlled configuration; never from LLM output. A gets conversation only; B+R uses same repository and validation as B. C/D reuse B if later activated. Session, run, case and arm contexts are isolated. No PM/RD account or network UI, database server, project table, retrieval interface or async queue is necessary. Python/Pydantic/LangGraph; local files for traces. CLI permits explicit `pause`, `resume`, `export`, and for B+R `confirm_completion` commands. Ordinary natural language stop requests are respected regardless of arm.
+Turn service selects an arm from server-controlled configuration; never from LLM output. A gets conversation only; B+R uses same repository and validation as B. C/D reuse B if later activated. Session, run, case and arm contexts are isolated. The B+R pilot web surface calls the same turn service and keeps each browser session in memory. No PM/RD account system, database server, project table, retrieval interface or async queue is necessary. Python/Pydantic/LangGraph; local files for traces. CLI permits explicit `pause`, `resume`, `export`, and for B+R `confirm_completion` commands. Ordinary natural language stop requests are respected regardless of arm.
 
 ## 2. State ownership and minimal execution contract
 
@@ -129,6 +129,15 @@ flowchart TD
 
 Three calls in ordinary B+R turn (extract, review, plan/reply). Maximum **four total provider attempts**, including transport retries/format retries; no hidden retries. A retry is optional, not entitlement. For a non-substantive pause/export/confirmation a deterministic reply is sufficient. No fourth mandatory composer; planner and response generation share a call. If latency is unacceptable, compare a separately named combined reviewer/planner variant rather than secretly disabling the reviewer. The standard extraction call cannot mark a draft complete.
 
+When the Reviewer identifies an answered open question still present in the
+validated preview, it can mark a recording gap and cite the requester evidence.
+One additional model attempt may revise only the cited open-question items when
+the turn still has room for both repair and planning. The repair must use the
+cited evidence and pass the existing typed validator against the validated
+preview. A failed repair preserves the original preview and withholds a
+convergence recommendation when that turn would otherwise converge.
+
+
 ### 3A.1 Review routing and completion
 
 The Reviewer returns CONTINUE if a material, actionable discussion step remains; CONVERGED when no such PM/user step is identifiable and the current draft can support a useful next handoff conversation; BLOCKED when essential progress or a useful next-step recommendation depends on missing prerequisites; INCONCLUSIVE when evaluation cannot be made reliably. Runtime parsing or provider failure maps to INCONCLUSIVE. The contract is qualitative, not a field-completeness score. External RD investigations alone do not force more user questions; CONVERGED may contain clearly disclosed technical unknowns. If there is still a valuable user-actionable issue, route CONTINUE even when external unknowns exist.
@@ -213,7 +222,7 @@ Latency targets in SPEC §9.1 are provisional. Sync CLI first; structured partia
 
 ## 6. Export and evaluation architecture
 
-Native export reads committed snapshot, known/unknown status, human-supported decision reasons, provenance and session outcome. A native output is chat brief. Primary judge only reads anonymized visible transcript and frozen reference targets, not hidden state or reviewer findings. Same transcript normalizer for common brief to RD; native outputs separate secondary. Record raw events and model settings for replay. Pilot real users use same CLI and do not receive evaluator labels.
+Native export reads committed snapshot, known/unknown status, human-supported decision reasons, provenance and session outcome. A native output is chat brief. Primary judge only reads anonymized visible transcript and frozen reference targets, not hidden state or reviewer findings. Same transcript normalizer for common brief to RD; native outputs separate secondary. Record raw events and model settings for replay. Pilot participants use the B+R web interface and do not receive evaluator labels.
 
 ## 7. Minimal module layout / implementation order
 

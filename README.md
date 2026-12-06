@@ -168,3 +168,77 @@ The trace records each attempted provider call, reported usage, and retained
 reservation. If the next request cannot fit, the runner writes a partial
 JSON report identifying completed, interrupted and unstarted assignments,
 records the blocked request in the trace, and exits with status 2.
+
+### Configure budgets for split-model checks
+
+Pass `--budget-config path.json` with `--split-models`. The JSON contains
+`overall_usd` and four objects named `discovery`, `requester`, `judge`,
+and `normalizer`. Each role takes `usd` for its run-wide cap,
+`request_input_tokens` for the deployed provider's maximum billable input
+tokens per call, and `input_usd_per_token` and `output_usd_per_token` for
+conservative unit prices. Use the highest applicable rates and verify the
+provider respects the bounds before a paid run. The runner requests at most
+8192 completion tokens. The CLI reserves the full call cost before sending,
+then reconciles when valid usage is available. A USD stop writes a partial
+report and exits with status 2.
+
+To compare equal Discovery resources, add a `session` object with
+`input_tokens`, `output_tokens`, `attempts`, `seconds`,
+`request_input_tokens` and `request_output_tokens`. Use 8192 for
+`request_output_tokens` and a request input bound at least as large as the
+Discovery role's bound. The allowance resets per assignment and includes
+retries. Elapsed Discovery call time is checked before the next request.
+An in-flight request can finish after the time allowance. A session resource
+stop preserves and scores the committed transcript and continues the remaining
+assignments. Scoring and simulation are charged to their respective roles.
+
+## Pilot web interface
+
+The browser HTML, CSS and JavaScript live in the root `frontend/` directory.
+
+```sh
+PYTHONPATH=src uv run --locked --env-file .env python -m discovery.web
+```
+
+Open [the local pilot](http://127.0.0.1:8765). The browser interface uses B+R
+and the configured model endpoint. Each browser can start a discussion, view
+the current committed draft, pause or resume, confirm the latest recommended
+draft, and download Markdown. A refresh in the same browser restores the
+session while the server is running. Download the draft before restarting
+the server. JSONL traces are written under `discovery-traces/` with the
+discussion text and turn details.
+
+For invited remote participants, place the loopback server behind an HTTPS
+reverse proxy. Set `DISCOVERY_PILOT_CODE` to an unguessable access code and
+pass `--origin https://your-pilot-host` with the exact public origin. Forward
+requests to `127.0.0.1:8765` and preserve the browser's Origin header. Give
+participants the URL and access code. The server permits up to 20 in-memory
+sessions per process.
+
+### Optional market-data lookup experiment
+
+The browser pilot loads a search adapter automatically when configuration is
+available. With an official OpenAI Discovery endpoint, it defaults to the
+Responses API using the configured Discovery model and key. Set
+`DISCOVERY_SEARCH_MODE` or `DISCOVERY_SEARCH_MODEL` to override those defaults.
+
+| Mode | Search API | Configuration |
+| --- | --- | --- |
+| `openai-responses` | OpenAI Responses with `web_search` | Set `DISCOVERY_SEARCH_MODEL` to a supported model. Uses `OPENAI_API_KEY` or the existing Discovery key when Discovery also calls official OpenAI. |
+| `chat-completions` | Chat Completions with `web_search_options` | Set `DISCOVERY_SEARCH_MODEL` to a search-enabled deployment. For official OpenAI, use `gpt-5-search-api`. |
+| `gemini` | Gemini Interactions with `google_search` | Set `DISCOVERY_SEARCH_MODEL` to a supported model and provide `GEMINI_API_KEY`. |
+| `brave` | Brave Web Search | Set `BRAVE_SEARCH_API_KEY`. No search model setting is required. |
+
+`DISCOVERY_SEARCH_API_KEY` can supply a key explicitly in any mode.
+`DISCOVERY_SEARCH_ENDPOINT` can select a compatible HTTPS endpoint using the
+same request and citation format. A custom endpoint requires its own
+`DISCOVERY_SEARCH_API_KEY`. When no mode is selected, a configured legacy
+Brave key selects Brave, otherwise the default is OpenAI Responses.
+
+When the Reviewer flags a relevant external question, the browser displays
+**上網查詢** and **先不用**. Only approval sends a request. The request
+contains a fixed public topic about Taiwan and US equity market data. Some hosted search tools may issue multiple upstream queries within
+that request. The planner receives up to three cited results. Source material
+helps compare options. Account permissions and actual update feasibility
+remain subject to RD verification. When the server has no search configuration,
+it runs the normal conversation without a search offer.

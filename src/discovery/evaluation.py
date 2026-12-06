@@ -37,7 +37,7 @@ class BudgetExceeded(RuntimeError):
 
 
 class LunaBudget:
-    """Sequential standard-tier OpenAI Luna session budget, in USD."""
+    """Reserve and reconcile sequential provider costs in USD, with Luna defaults."""
 
     OUTPUT_LIMIT = 8192
     # Reserve at the maximum documented context and long-context prices.
@@ -45,7 +45,16 @@ class LunaBudget:
     INPUT_RATE = Decimal("0.00000020")
     OUTPUT_RATE = Decimal("0.00000075")
 
-    def __init__(self, complete: ModelCall, limit: Decimal):
+    def __init__(
+        self, complete: ModelCall, limit: Decimal, *,
+        input_limit: int = INPUT_LIMIT, input_rate: Decimal = INPUT_RATE,
+        output_rate: Decimal = OUTPUT_RATE,
+        overall_remaining: Callable[[], Decimal] | None = None,
+    ):
+        self.input_limit = input_limit
+        self.input_rate = input_rate
+        self.output_rate = output_rate
+        self.overall_remaining = overall_remaining
         self.complete = complete
         self.limit = limit
         self.reserved = Decimal(0)
@@ -54,10 +63,12 @@ class LunaBudget:
         self, instruction: str, context: str, *,
         audit: Callable[..., None] | None = None,
     ) -> str | ModelResponse:
-        maximum = self.INPUT_LIMIT * self.INPUT_RATE + self.OUTPUT_LIMIT * self.OUTPUT_RATE
-        if self.reserved + maximum > self.limit:
+        maximum = self.input_limit * self.input_rate + self.OUTPUT_LIMIT * self.output_rate
+        overall_blocked = self.overall_remaining is not None and maximum > self.overall_remaining()
+        if self.reserved + maximum > self.limit or overall_blocked:
             if audit is not None:
-                audit("provider_blocked", reserved_usd=str(self.reserved), required_usd=str(maximum))
+                audit("provider_blocked", reserved_usd=str(self.reserved), required_usd=str(maximum),
+                      limit="overall_usd" if overall_blocked else "role_usd")
             raise BudgetExceeded("Next provider request would exceed the API budget")
         self.reserved += maximum
         input_tokens = output_tokens = None
@@ -82,10 +93,10 @@ class LunaBudget:
             if usage is not None:
                 input_tokens, output_tokens = usage.input_tokens, usage.output_tokens
                 if (
-                    input_tokens is not None and 0 <= input_tokens <= self.INPUT_LIMIT
+                    input_tokens is not None and 0 <= input_tokens <= self.input_limit
                     and output_tokens is not None and 0 <= output_tokens <= self.OUTPUT_LIMIT
                 ):
-                    retained = input_tokens * self.INPUT_RATE + output_tokens * self.OUTPUT_RATE
+                    retained = input_tokens * self.input_rate + output_tokens * self.output_rate
                     self.reserved -= maximum - retained
                     reconciled = True
             if audit is not None:
@@ -95,6 +106,93 @@ class LunaBudget:
                     usage_reconciled=reconciled,
                     reserved_usd=str(self.reserved), elapsed_seconds=monotonic() - started,
                 )
+
+
+class SessionLimitExceeded(BudgetExceeded):
+    pass
+
+
+class SessionLimits(DomainType):
+    input_tokens: int = Field(gt=0)
+    output_tokens: int = Field(gt=0)
+    attempts: int = Field(gt=0)
+    seconds: float = Field(gt=0, allow_inf_nan=False)
+    request_input_tokens: int = Field(gt=0)
+    request_output_tokens: int = Field(gt=0)
+
+
+class SessionBudget:
+    def __init__(self, limits: SessionLimits):
+        self.limits = limits
+        self.input_tokens = self.output_tokens = self.attempts = 0
+        self.elapsed_seconds = 0.0
+
+    def __call__(self, complete: ModelCall, instruction: str, context: str):
+        limits = self.limits
+        if self.elapsed_seconds >= limits.seconds:
+            raise SessionLimitExceeded("elapsed_seconds")
+        if self.attempts >= limits.attempts:
+            raise SessionLimitExceeded("attempts")
+        if self.input_tokens + limits.request_input_tokens > limits.input_tokens:
+            raise SessionLimitExceeded("input_tokens")
+        if self.output_tokens + limits.request_output_tokens > limits.output_tokens:
+            raise SessionLimitExceeded("output_tokens")
+        usage = None
+        sent = True
+        started = monotonic()
+        try:
+            response = complete(instruction, context)
+            if isinstance(response, ModelResponse):
+                usage = response
+            return response
+        except BudgetExceeded:
+            sent = False
+            raise
+        except ModelResponseError as error:
+            usage = error.usage
+            raise
+        finally:
+            if sent:
+                self.elapsed_seconds += monotonic() - started
+                self.attempts += 1
+                # Missing or invalid usage retains the full request allowance.
+                reported_input = usage.input_tokens if usage else None
+                reported_output = usage.output_tokens if usage else None
+                self.input_tokens += (
+                    reported_input if reported_input is not None and reported_input >= 0
+                    else limits.request_input_tokens
+                )
+                self.output_tokens += (
+                    reported_output if reported_output is not None and reported_output >= 0
+                    else limits.request_output_tokens
+                )
+
+
+class RolePricing(DomainType):
+    usd: Decimal = Field(gt=0, allow_inf_nan=False)
+    request_input_tokens: int = Field(gt=0)
+    input_usd_per_token: Decimal = Field(gt=0, allow_inf_nan=False)
+    output_usd_per_token: Decimal = Field(gt=0, allow_inf_nan=False)
+
+
+class EvaluationBudget(DomainType):
+    overall_usd: Decimal = Field(gt=0, allow_inf_nan=False)
+    discovery: RolePricing
+    requester: RolePricing
+    judge: RolePricing
+    normalizer: RolePricing
+    session: SessionLimits | None = None
+
+    @model_validator(mode="after")
+    def check_request_bounds(self):
+        if self.session is not None and (
+            self.session.request_input_tokens < self.discovery.request_input_tokens
+            or self.session.request_output_tokens != LunaBudget.OUTPUT_LIMIT
+        ):
+            raise ValueError("Session request bounds must cover the configured input bound and match the completion cap")
+        return self
+
+
 SIMULATE = (
     "Act as the requester using the private persona and visible transcript. Respond "
     "naturally to the last assistant message, disclose relevant facts only, do not "
@@ -211,6 +309,7 @@ def run_smoke(
     discovery: ModelCall, support: ModelCall, trace: TextIO, *,
     case: EvaluationCase, seed: int, comparison: Comparison = "aa",
     judge: ModelCall | None = None, normalizer: ModelCall | None = None,
+    session_limits: SessionLimits | None = None,
 ) -> dict:
     assignments = ASSIGNMENTS[comparison]
     support_models = {"simulate": support, "judge": judge or support, "normalize": normalizer or support}
@@ -219,6 +318,7 @@ def run_smoke(
     runs = {}
     for run in order:
         session_id = uuid4().hex
+        session_budget = SessionBudget(session_limits) if session_limits is not None else None
         def call(model, stage, instruction, context):
             if isinstance(model, LunaBudget):
                 def audit(event, **fields):
@@ -226,9 +326,15 @@ def run_smoke(
                 return model(instruction, context, audit=audit)
             return model(instruction, context)
 
-        graph = ARM_BUILDERS[assignments[run]](
-            lambda instruction, context: call(discovery, "discovery", instruction, context)
-        )
+        def discover(instruction, context):
+            def provider(prompt, data):
+                return call(discovery, "discovery", prompt, data)
+            if session_budget is None:
+                return provider(instruction, context)
+            return session_budget(provider, instruction, context)
+
+        graph = ARM_BUILDERS[assignments[run]](discover)
+        resource_limit = None
         record(trace, session_id, run, "start", seed=seed, case_id=case.id,
                max_replies=case.max_replies)
 
@@ -267,9 +373,18 @@ def run_smoke(
                 )
 
         def send(text=None, *, stop=False, conversational_acceptance=False):
+            nonlocal resource_limit
             before = graph.export_snapshot(session_id)
             started = monotonic()
-            outcome = graph.turn(session_id, command="stop") if stop else graph.turn(session_id, text)
+            try:
+                outcome = graph.turn(session_id, command="stop") if stop else graph.turn(session_id, text)
+            except SessionLimitExceeded as error:
+                resource_limit = str(error)
+                record(trace, session_id, run, "session_limit", limit=resource_limit,
+                       input_tokens=session_budget.input_tokens, output_tokens=session_budget.output_tokens,
+                       attempts=session_budget.attempts, elapsed_seconds=session_budget.elapsed_seconds,
+                       uncommitted_reply=text)
+                outcome = graph.turn(session_id, command="budget_stop")
             details = {"requester_stop_text": text} if stop else {}
             if conversational_acceptance:
                 details["simulator_acceptance_without_recommendation"] = True
@@ -324,6 +439,9 @@ def run_smoke(
             else:
                 stop_reason = "assistant_stop"
 
+        if resource_limit is not None:
+            stop_reason = "discovery_resource_limit"
+
         snapshot = graph.export_snapshot(session_id)
         transcript = visible(snapshot)
         scores = support_call("judge", JUDGE, Scores, transcript=transcript, targets=case.targets)
@@ -335,6 +453,13 @@ def run_smoke(
             "judge_error": scores is None,
             "normalizer_error": brief is None,
             "stop_reason": stop_reason,
+            "resource_limit": resource_limit,
+            "discovery_resources": {
+                "input_tokens": session_budget.input_tokens,
+                "output_tokens": session_budget.output_tokens,
+                "attempts": session_budget.attempts,
+                "elapsed_seconds": session_budget.elapsed_seconds,
+            } if session_budget is not None else None,
             "status": snapshot.status,
             "adaptive_replies": visible_replies,
             "questions": len(snapshot.question_events),
@@ -382,13 +507,15 @@ def run_manifest(
     discovery: ModelCall, support: ModelCall, trace: TextIO,
     manifest: DevelopmentManifest, *, seed: int, comparison: Comparison = "aa",
     judge: ModelCall | None = None, normalizer: ModelCall | None = None,
+    session_limits: SessionLimits | None = None,
 ) -> dict:
     rng = Random(seed)
     cases = list(manifest.cases)
     rng.shuffle(cases)
     pairs = [
         run_smoke(discovery, support, trace, case=case, seed=rng.randrange(2**32),
-                  comparison=comparison, judge=judge, normalizer=normalizer)
+                  comparison=comparison, judge=judge, normalizer=normalizer,
+                  session_limits=session_limits)
         for case in cases
     ]
     result = {
@@ -446,7 +573,10 @@ def main() -> None:
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=2)
     parser.add_argument("--comparison", choices=ASSIGNMENTS, default="aa")
-    parser.add_argument("--budget-usd", type=Decimal)
+    budgets = parser.add_mutually_exclusive_group()
+    budgets.add_argument("--budget-usd", type=Decimal)
+    budgets.add_argument("--budget-config", type=Path,
+                         help="JSON with per-role prices, overall cap and optional session limits")
     parser.add_argument("--split-models", action="store_true",
                         help="Configure requester, judge and normalizer separately for development")
     args = parser.parse_args()
@@ -457,6 +587,7 @@ def main() -> None:
         model_name = os.environ["DISCOVERY_MODEL_NAME"]
         timeout = float(os.getenv("DISCOVERY_MODEL_TIMEOUT_SECONDS") or "20")
         limit = args.budget_usd
+        config = EvaluationBudget.model_validate_json(args.budget_config.read_bytes()) if args.budget_config else None
         if args.split_models and limit is not None:
             raise ValueError("The Luna-only USD budget cannot cover separately configured model roles")
         if limit is not None:
@@ -491,23 +622,44 @@ def main() -> None:
             requester = role_calls["requester"]
             judge = role_calls["judge"]
             normalizer = role_calls["normalizer"]
+        role_budgets = {}
+        if config is not None:
+            def overall_remaining():
+                return config.overall_usd - sum(ledger.reserved for ledger in role_budgets.values())
+
+            for role, provider in zip(models, (complete, requester, judge, normalizer), strict=True):
+                pricing = getattr(config, role)
+                role_budgets[role] = LunaBudget(
+                    provider, pricing.usd, input_limit=pricing.request_input_tokens,
+                    input_rate=pricing.input_usd_per_token, output_rate=pricing.output_usd_per_token,
+                    overall_remaining=overall_remaining,
+                )
+            complete, requester, judge, normalizer = role_budgets.values()
         with open(args.trace, "x", encoding="utf-8", opener=private_file) as trace:
             record(trace, "synthetic-development", "evaluation", "configuration",
                    model=model_name, models=models, socket_timeout_seconds=timeout, seed=args.seed,
                    max_completion_tokens=LunaBudget.OUTPUT_LIMIT,
                    comparison=args.comparison, budget_usd=str(limit) if limit is not None else None,
+                   budget_config=config.model_dump(mode="json") if config else None,
                    manifest_sha256=sha256(raw_manifest).hexdigest())
             try:
                 report = run_manifest(complete, requester, trace, manifest,
                                       seed=args.seed, comparison=args.comparison,
-                                      judge=judge, normalizer=normalizer)
+                                      judge=judge, normalizer=normalizer,
+                                      session_limits=config.session if config else None)
             except BudgetExceeded:
                 record(trace, "synthetic-development", "evaluation", "budget_stop",
-                       reserved_usd=str(budget.reserved))
+                       reserved_usd=str(budget.reserved if budget else sum(
+                           ledger.reserved for ledger in role_budgets.values())))
                 with args.trace.open(encoding="utf-8") as recorded:
                     report = partial_report(map(json.loads, recorded), manifest, args.comparison)
             if budget is not None:
                 report["conservative_cost_usd"] = str(budget.reserved)
+            if role_budgets:
+                report["conservative_cost_usd"] = str(sum(ledger.reserved for ledger in role_budgets.values()))
+                report["conservative_cost_by_role_usd"] = {
+                    role: str(ledger.reserved) for role, ledger in role_budgets.items()
+                }
             record(trace, "synthetic-development", "evaluation", "summary", report=report)
     except (KeyError, OSError, ValueError, InvalidOperation) as error:
         parser.error(str(error))

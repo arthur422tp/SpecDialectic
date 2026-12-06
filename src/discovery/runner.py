@@ -62,6 +62,7 @@ def turn_fields(before: Snapshot, outcome: TurnOutcome) -> dict:
         "error": outcome.error,
         "model_attempts": [asdict(attempt) for attempt in attempts],
         "provider_attempt_count": len(attempts),
+        "public_lookup_status": outcome.public_lookup_status,
     }
 
 

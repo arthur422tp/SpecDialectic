@@ -4,11 +4,12 @@ from dataclasses import dataclass
 from typing import Literal, TypedDict
 
 from .control import SessionControlEvent
+from .public_lookup import PublicSource
 from .domain import AppliedOperation, RejectedOperation, RequirementItem
 
 Status = Literal["exploring", "awaiting_confirmation", "paused", "completed"]
 Verdict = Literal["continue", "converged", "blocked", "inconclusive"]
-ModelStage = Literal["chat", "propose", "extract", "review", "plan"]
+ModelStage = Literal["chat", "propose", "extract", "review", "repair", "plan"]
 TurnCommand = Literal["message", "pause", "stop", "budget_stop"]
 DiscussionMode = Literal[
     "explore", "clarify", "compare", "resolve_conflict",
@@ -25,6 +26,7 @@ class Message:
     turn_id: str = ""
     sequence: int = 0
     is_control: bool = False
+    public_sources: tuple[PublicSource, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,8 @@ class DiscoveryFinding:
     evidence_ids: tuple[str, ...]
     item_ids: tuple[str, ...]
     suggested_mode: DiscussionMode | None
+    recording_gap: bool = False
+    public_lookup: bool = False
 
 
 @dataclass(frozen=True)
@@ -129,6 +133,7 @@ class TurnOutcome:
     model_attempts: tuple[ModelAttempt, ...] = ()
     action: Action | None = None
     review_before_plan_failure: Review | None = None
+    public_lookup_status: str | None = None
 
 
 @dataclass(frozen=True)
@@ -145,6 +150,9 @@ class DiscoveryGraphState(TypedDict, total=False):
     user_message: Message | None
     base: Snapshot
     previous_outcome: TurnOutcome | None
+    public_sources: tuple[PublicSource, ...]
+    public_lookup_approved: bool
+    public_lookup_status: str
     raw_patch: object
     preview: Preview
     review: Review

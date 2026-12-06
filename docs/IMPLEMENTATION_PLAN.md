@@ -7,7 +7,7 @@
 
 ## 0. Scope lock
 
-P0a M0–M2 only. B and B+R mandatory for prototype and comparisons; C/D optional M3. A strong baseline remains. No PM/RD formal workflow, production UI, persistence, checkpointer, retrieval, Project Wiki or global wiki. Use CLI, in-memory state, local traces, Python/Pydantic/LangGraph. Graph topology first is an engineering sequencing decision; do not use real evaluation cases to tune early mocks.
+P0a M0–M2 only. B and B+R mandatory for prototype and comparisons; C/D optional M3. A strong baseline remains. No PM/RD formal workflow, production UI, persistence, checkpointer, retrieval, Project Wiki or global wiki. Use CLI for engineering replays and a minimal B+R browser surface for the human pilot. Both use in-memory state and local traces with Python/Pydantic/LangGraph. Graph topology first is an engineering sequencing decision; do not use real evaluation cases to tune early mocks.
 
 ## 1. Milestones and exit checks
 
@@ -46,9 +46,9 @@ are deferred until the platform is ready for human testing.
 - Three synthetic smoke cases cover a decision with an external verification
   owner, a scope correction and a requester stop. The
   [pilot shortlist](./PILOT_CASES.md) adds ten candidates and draft reference
-  targets. Its provenance audit and machine-readable candidate manifest are
-  ready for review. The formal freeze still needs comment metadata where missing,
-  a separately held-out pool, independent RD calibration and preregistration.
+  targets. Its provenance audit includes comment creation timestamps and links. The
+  four-case held-out registration is recorded separately. The formal freeze
+  still needs independent human RD calibration and approved preregistration.
 - The A/A engineering runner reads a versioned synthetic development manifest,
   records its hash and runs two fresh A sessions per case. It exercises adaptive
   simulation, blind transcript scoring, common normalization and paired noise
@@ -86,9 +86,15 @@ are deferred until the platform is ready for human testing.
 
 ## 4. M2 and optional M3
 
-Run frozen paired A/B then B+R with same manifest; report A/A, raw residual count, sustained-resolution curves, evidence and state failures, decision evolution/ownership, action utility, premature stop/over-questioning, latency/cost, normalization and judge calibration. 3–5 consenting target users with real authorized tasks, no prompt instruction, CLI; collect their unaided original goal, current choice/reason, unknowns and blind RD next action. Record reluctance to send and negative cases. Small sample exploratory, not statistical validation. Apply EVALUATION §10 decision; residual tie with only artifact improvement or unconfirmed decision-formation evidence requires ITERATE, not automatic GO. If unavailable disclose, do not claim product validation.
+Run frozen paired A/B then B+R with same manifest; report A/A, raw residual count, sustained-resolution curves, evidence and state failures, decision evolution/ownership, action utility, premature stop/over-questioning, latency/cost, normalization and judge calibration. 3–5 consenting target users with real authorized tasks, no prompt instruction, using the B+R pilot web interface; collect their unaided original goal, current choice/reason, unknowns and blind RD next action. Record reluctance to send and negative cases. Small sample exploratory, not statistical validation. Apply EVALUATION §10 decision; residual tie with only artifact improvement or unconfirmed decision-formation evidence requires ITERATE, not automatic GO. If unavailable disclose, do not claim product validation.
 
 M3: C only with target opportunity evidence; D only with SHADOW evidence and C, ≤1 repair and ≤4 attempts. D Turn Critic distinct from required Discovery Reviewer. Optional A+N if B beats A. No mandatory ranking or reviewer stacking. Select held-out comparison before access.
+
+The browser surface and configurable role and assignment budgets are available
+for engineering checks. Before recruitment, deploy the browser interface behind
+HTTPS with an access code, verify it from a participant device, and rehearse a
+full B+R session. Document the provider and trace access and retention for the
+pilot. Human RD calibration and the measured-run freeze remain pending.
 
 ## 5. Open prerequisites and limits
 

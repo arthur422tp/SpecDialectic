@@ -101,8 +101,8 @@ the evaluated system's context.
 
 The GitHub issue opening and exact clarification and response links were
 checked against the public issue records. The timestamps below are for the
-issue openings in UTC. The connector did not return comment timestamps.
-Comment URLs establish order within the discussion. The requester persona
+issue openings in UTC. The comment creation times below were checked against
+the GitHub REST responses. Comment URLs establish order within the discussion. The requester persona
 follows a single identified speaker or a documented adaptation, and any
 added decision rule is part of the fixture rather than a historical outcome.
 
@@ -113,6 +113,14 @@ added decision rule is part of the fixture rather than a historical outcome.
 | E03 | 2024-06-01 15:58 | A maintainer asked a participant about workspaces versus a single wheel. The answer concerns editable installs for an application's multiple top-level packages, from a participant other than the issue opener. [Clarification](https://github.com/astral-sh/uv/issues/3957#issuecomment-2836781757) · [Use-case reply](https://github.com/astral-sh/uv/issues/3957#issuecomment-2836831150) | Anchor the adaptation to the application developer's subthread. Do not attribute single-wheel requirements to the issue opener. |
 | E04 | 2024-08-08 11:00 | The issue opener wants a named-task migration workflow. A maintainer asked for concrete blockers or added value. Another participant reported a migration blocker. [Opening](https://github.com/astral-sh/uv/issues/5903) · [Clarification](https://github.com/astral-sh/uv/issues/5903#issuecomment-2544455723) · [Other participant](https://github.com/astral-sh/uv/issues/5903#issuecomment-2544583015) | Retain the opener's workflow. Leave blocker and implementation choice open. |
 | E05 | 2024-04-02 14:44 | The initial issue describes exact blockchain token values. A maintainer asked for operations, and a use-case contributor supplied examples. [Opening](https://github.com/pola-rs/polars/issues/15443) · [Clarification](https://github.com/pola-rs/polars/issues/15443#issuecomment-2035090655) · [Use-case reply](https://github.com/pola-rs/polars/issues/15443#issuecomment-2035120599) | Use the contributor's operation examples. Keep implementation feasibility open. |
+
+| Case | Clarification comment created (UTC) | Follow-up comment created (UTC) |
+| --- | --- | --- |
+| E01 | 2024-03-18 08:41:31 | 2024-03-18 10:16:53 |
+| E02 | 2024-10-30 03:19:09 | 2024-10-30 03:23:51 |
+| E03 | 2025-04-28 21:35:33 | 2025-04-28 22:02:10 |
+| E04 | 2024-12-16 03:15:03 | 2024-12-16 04:41:40 |
+| E05 | 2024-04-03 16:43:42 | 2024-04-03 16:59:24 |
 
 ## Pilot freeze and held-out separation
 
@@ -400,11 +408,19 @@ RD actionability separate from the Judge's transcript residual scores.
   turns used different caps. The adaptive 18-reply condition remains
   unverified. See
   `test-output/m1-provider.JmvI0z/controlled/finalization-summary.json`.
-- The CLI supports separately configured roles for development. The existing
-  Luna USD budget covers the shared-model runner only. Before formal M2,
-  verify budget enforcement for all selected roles and resource limits, then
-  record the measured-run revision and model versions.
+- The CLI supports separate model roles, configurable per-role and overall
+  USD caps, and per-assignment Discovery resource limits. Local model doubles
+  exercise reservation and resource stops. Before formal M2, verify the pricing
+  and request bounds for the selected deployments, rehearse the frozen settings,
+  and record the measured-run revision and model versions.
 - Obtain the human calibration ratings and freeze the practical threshold,
   quantitative guardrail tolerances, numeric budgets and held-out primary
   comparison before viewing new measured outcomes. No held-out material
   was accessed for this draft.
+
+
+- A deterministic model-double rehearsal scored all 6 A/A development
+  assignments and all 30 candidate A/B/B+R assignments at seed 2. All three
+  S01 arms reached 18 simulated requester replies and the finalization step.
+  This covers runner behavior at the cap. Live adaptive requester behavior
+  and measured residual differences remain pending.

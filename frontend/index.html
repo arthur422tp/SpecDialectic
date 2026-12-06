@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SpecDialectic｜需求探索</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <a href="/">SpecDialectic</a>
+    <span>需求探索</span>
+  </header>
+  <main>
+    <section id="entry" class="entry" hidden>
+      <h1>開始需求探索</h1>
+      <p>用你平常的方式描述想做的事。你可以隨時暫停或下載草稿。</p>
+      <p class="muted">測試會將對話送往模型服務，並保存在測試主機。請只使用已獲授權分享的內容。</p>
+      <form id="entry-form">
+        <label id="code-label" hidden>測試代碼 <input id="code" type="password" autocomplete="off"></label>
+        <button class="primary">開始測試</button>
+      </form>
+    </section>
+    <div id="workspace" class="workspace" hidden>
+      <section class="discussion" aria-labelledby="discussion-title">
+        <div class="section-header">
+          <h1 id="discussion-title">探索對話</h1>
+          <span id="status" class="status"></span>
+        </div>
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <div id="lookup-offer" class="lookup-offer" hidden>
+          <p>要查公開文件，了解行情 API 的市場覆蓋與更新限制嗎？</p>
+          <button id="lookup" class="primary" type="button">上網查詢</button>
+          <button id="skip-lookup" type="button">先不用</button>
+        </div>
+        <div class="actions">
+          <button id="pause">暫停</button>
+          <button id="resume" hidden>繼續探索</button>
+          <button id="confirm" class="primary" hidden>確認這份草稿</button>
+        </div>
+        <form id="composer">
+          <label for="message">你的訊息</label>
+          <textarea id="message" maxlength="4000" rows="3" placeholder="你想解決什麼問題？" required></textarea>
+          <button id="send" class="primary">送出</button>
+        </form>
+      </section>
+      <aside id="draft-panel" aria-labelledby="draft-title" hidden>
+        <div class="section-header">
+          <div>
+            <h2 id="draft-title">需求草稿</h2>
+            <span id="revision" class="muted"></span>
+          </div>
+          <button id="export">下載 Markdown</button>
+        </div>
+        <div id="draft-items" class="draft-items"></div>
+      </aside>
+    </div>
+    <p id="error" role="alert" hidden></p>
+  </main>
+</body>
+</html>

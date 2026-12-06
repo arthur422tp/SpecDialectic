@@ -22,6 +22,7 @@ from .state import (
     TurnCommand,
     TurnOutcome,
 )
+from .public_lookup import PublicSource
 from .validation import validate_domain_patch
 
 
@@ -47,8 +48,20 @@ class DiscoveryGraph:
         text: str | None = None,
         *,
         command: TurnCommand = "message",
+        lookup_turn_id: str | None = None,
     ) -> TurnOutcome:
-        if command == "message":
+        if lookup_turn_id is not None:
+            session = self._sessions.get(session_id, Session())
+            messages = session.snapshot.messages
+            previous = session.latest_outcome
+            if (
+                text is not None or command != "message"
+                or session.snapshot.status not in ("exploring", "awaiting_confirmation")
+                or not messages or messages[-1].turn_id != lookup_turn_id
+                or previous is None or previous.public_lookup_status != "offered"
+            ):
+                raise ValueError("這次搜尋邀請已失效。")
+        elif command == "message":
             if text is None or not text.strip():
                 raise ValueError("A message turn requires text")
         elif command not in ("pause", "stop", "budget_stop") or text is not None:
@@ -81,6 +94,7 @@ class DiscoveryGraph:
                 "control_event": event,
                 "user_message": user_message,
                 "model_attempts": [],
+                "public_lookup_approved": lookup_turn_id is not None,
             }
         )
         return state["committed_outcome"]
@@ -197,6 +211,9 @@ def build_br(
     validate: Callable[[DiscoveryGraphState], Preview] = validate_domain_patch,
     review: Callable[[DiscoveryGraphState], Review],
     plan: Callable[[DiscoveryGraphState], Action],
+    repair: Callable[[DiscoveryGraphState], object] | None = None,
+    lookup: Callable[[], tuple[PublicSource, ...]] | None = None,
+    max_attempts: int = 4,
     control_intent: ControlIntent = recognize_control,
 ) -> DiscoveryGraph:
     sessions: dict[str, Session] = {}
@@ -206,19 +223,64 @@ def build_br(
     builder.add_node("plan_and_reply", partial(nodes.plan_and_reply, plan=plan))
     builder.add_node("compose_confirmation", partial(nodes.plan_and_reply, plan=plan))
     builder.add_node("explain_blockers", nodes.blocked_reply)
-    route_after_load(builder, "extract_patch")
+    if lookup is None:
+        route_after_load(builder, "extract_patch")
+    else:
+        builder.add_conditional_edges(
+            "load_context",
+            lambda state: "lookup" if state.get("public_lookup_approved")
+            else "pause" if state.get("control_event") else "extract",
+            {"lookup": "lookup_public_information", "pause": "pause", "extract": "extract_patch"},
+        )
     route_on_error(builder, "extract_patch", "validate_patch")
     route_on_error(builder, "validate_patch", "review_discovery")
-    builder.add_conditional_edges(
-        "review_discovery",
-        lambda state: state["review"].verdict,
-        {
-            "continue": "plan_and_reply",
-            "converged": "compose_confirmation",
-            "blocked": "explain_blockers",
-            "inconclusive": "fallback",
-        },
-    )
+    routes = {
+        "continue": "plan_and_reply",
+        "converged": "compose_confirmation",
+        "blocked": "explain_blockers",
+        "inconclusive": "fallback",
+    }
+
+    def after_review(state: DiscoveryGraphState) -> str:
+        review = state["review"]
+        if repair is not None and review.verdict in ("continue", "converged") and any(
+            finding.recording_gap for finding in review.findings
+        ):
+            return "repair_recording_gaps"
+        return after_repair(state)
+
+    def after_repair(state: DiscoveryGraphState) -> str:
+        review = state["review"]
+        if lookup is not None and len(state.get("model_attempts", ())) < max_attempts and review.verdict in ("continue", "converged") and any(
+            finding.public_lookup and not finding.user_actionable and not finding.recording_gap
+            for finding in review.findings
+        ):
+            return "offer_public_lookup"
+        return routes[review.verdict]
+
+    destinations = list(routes.values())
+    if lookup is not None:
+        destinations.append("offer_public_lookup")
+        builder.add_node("offer_public_lookup", lambda _: {"public_lookup_status": "offered"})
+        builder.add_conditional_edges(
+            "offer_public_lookup", lambda state: routes[state["review"].verdict],
+            list(routes.values()),
+        )
+        builder.add_node("lookup_public_information", partial(nodes.lookup_public_information, lookup=lookup))
+        builder.add_conditional_edges(
+            "lookup_public_information", lambda state: routes[state["review"].verdict],
+            list(routes.values()),
+        )
+    if repair is not None:
+        destinations.append("repair_recording_gaps")
+        builder.add_node("repair_recording_gaps", partial(
+            nodes.repair_recording_gaps, repair=repair, validate=validate, max_attempts=max_attempts,
+        ))
+        builder.add_conditional_edges(
+            "repair_recording_gaps", after_repair,
+            [node for node in destinations if node != "repair_recording_gaps"],
+        )
+    builder.add_conditional_edges("review_discovery", after_review, destinations)
     route_on_error(builder, "plan_and_reply", "commit_turn")
     route_on_error(builder, "compose_confirmation", "commit_turn")
     builder.add_edge("explain_blockers", "commit_turn")

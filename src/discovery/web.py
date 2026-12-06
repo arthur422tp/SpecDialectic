@@ -1,0 +1,281 @@
+"""Serve the B+R discovery pilot in a browser."""
+
+import argparse
+import hmac
+import json
+import os
+from contextlib import ExitStack
+from dataclasses import asdict
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Lock
+from time import monotonic
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from .domain import RequirementItem
+from .export import render_draft
+from .llm import ChatCompletionsModel, build_model_br
+from .public_lookup import configured_lookup
+from .runner import private_file, record, turn_fields
+
+
+ASSETS = Path(__file__).resolve().parents[2] / "frontend"
+MAX_BODY_BYTES = 24_000
+MAX_SESSIONS = 20
+
+
+class PilotSession:
+    def __init__(self, graph, trace):
+        self.graph = graph
+        self.trace = trace
+        self.id = uuid4().hex
+        self.lock = Lock()
+        self.lookup_offer = None
+
+    def view(self):
+        snapshot = self.graph.export_snapshot(self.id)
+        return {
+            "status": snapshot.status,
+            "revision": snapshot.revision,
+            "recommendation": asdict(snapshot.recommendation) if snapshot.recommendation else None,
+            "lookup_offer": self.lookup_offer,
+            "messages": [
+                {
+                    "role": message.role, "text": message.text,
+                    "public_sources": [{"title": source.title, "url": source.url}
+                                       for source in message.public_sources],
+                }
+                for message in snapshot.messages if message.role in ("user", "assistant")
+            ],
+            "draft": render_draft(snapshot),
+            "draft_items": [
+                {
+                    "category": item.category,
+                    "content": item.content,
+                    "stance": item.stance,
+                    "verification": item.verification,
+                    "verification_owner": item.verification_owner_label or item.verification_owner,
+                    "decision_reason": item.decision_reason,
+                }
+                for item in snapshot.items if isinstance(item, RequirementItem)
+            ],
+        }
+
+    def apply(self, data):
+        before = self.graph.export_snapshot(self.id)
+        action = data.get("action")
+        fields = {}
+        started = monotonic()
+        if action == "message":
+            text = data.get("text")
+            if not isinstance(text, str) or not text.strip() or len(text) > 4000:
+                raise ValueError("請輸入 1–4000 字的訊息。")
+            if before.status not in ("exploring", "awaiting_confirmation"):
+                raise ValueError("請先繼續探索。")
+            outcome = self.graph.turn(self.id, text.strip())
+            fields = turn_fields(before, outcome)
+            self.lookup_offer = (
+                outcome.snapshot.messages[-1].turn_id if outcome.public_lookup_status == "offered"
+                and outcome.snapshot.status in ("exploring", "awaiting_confirmation") else None
+            )
+        elif action in ("lookup", "skip_lookup"):
+            offer = data.get("lookup_offer")
+            if self.lookup_offer is None or offer != self.lookup_offer:
+                raise ValueError("這次搜尋邀請已失效。")
+            fields["lookup_offer"] = offer
+            if action == "lookup":
+                outcome = self.graph.turn(self.id, lookup_turn_id=offer)
+                fields.update(turn_fields(before, outcome))
+            self.lookup_offer = None
+        elif action == "pause":
+            if before.status not in ("exploring", "awaiting_confirmation"):
+                raise ValueError("目前無法暫停。")
+            outcome = self.graph.turn(self.id, command="pause")
+            self.lookup_offer = None
+            fields = turn_fields(before, outcome)
+        elif action == "resume":
+            if before.status not in ("paused", "completed"):
+                raise ValueError("探索已在進行中。")
+            self.graph.resume(self.id)
+        elif action == "confirm":
+            recommendation = before.recommendation
+            if recommendation is None or data.get("recommendation") != asdict(recommendation):
+                raise ValueError("草稿已更新，請確認目前顯示的版本。")
+            self.graph.confirm(self.id, recommendation)
+            self.lookup_offer = None
+            fields["reviewed_turn_id"] = recommendation.turn_id
+        else:
+            raise ValueError("無法辨識這個操作。")
+        view = self.view()
+        record(self.trace, self.id, "br", action, status=view["status"],
+               revision=view["revision"], elapsed_seconds=monotonic() - started, **fields)
+        return view
+
+
+class PilotServer(ThreadingHTTPServer):
+    daemon_threads = False
+
+    def __init__(self, address, *, model, trace_dir, origin, access_code, lookup=None):
+        self.model = model
+        self.lookup = lookup
+        self.trace_dir = trace_dir
+        self.origin = origin
+        self.access_code = access_code
+        self.sessions = {}
+        self.sessions_lock = Lock()
+        self.files = ExitStack()
+        super().__init__(address, PilotHandler)
+
+    def start_session(self):
+        with self.sessions_lock:
+            if len(self.sessions) >= MAX_SESSIONS:
+                raise ValueError("測試場次已額滿。")
+            session_id = uuid4().hex
+            trace = self.files.enter_context(
+                open(self.trace_dir / f"{session_id}.jsonl", "x", encoding="utf-8", opener=private_file)
+            )
+            session = PilotSession(build_model_br(self.model.complete, lookup=self.lookup), trace)
+            session.id = session_id
+            self.sessions[session_id] = session
+            record(trace, session_id, "br", "start", surface="web")
+            return session
+
+    def server_close(self):
+        super().server_close()
+        self.files.close()
+
+
+class PilotHandler(BaseHTTPRequestHandler):
+    def setup(self):
+        self.request.settimeout(10)
+        super().setup()
+
+    def send_content(self, status, body, content_type, **headers):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_json(self, status, data, **headers):
+        self.send_content(status, json.dumps(data, ensure_ascii=False).encode(),
+                          "application/json; charset=utf-8", **headers)
+
+    def session(self):
+        try:
+            cookie = SimpleCookie(self.headers.get("Cookie", ""))
+        except CookieError:
+            return None
+        token = cookie.get("pilot_session")
+        return self.server.sessions.get(token.value) if token else None
+
+    def do_GET(self):
+        assets = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+                  "/style.css": ("style.css", "text/css")}
+        if self.path in assets:
+            filename, media_type = assets[self.path]
+            self.send_content(200, (ASSETS / filename).read_bytes(), f"{media_type}; charset=utf-8")
+            return
+        if self.path != "/api/session":
+            self.send_json(404, {"error": "找不到這個頁面。"})
+            return
+        session = self.session()
+        if session is None:
+            self.send_json(401, {"requires_code": bool(self.server.access_code)})
+            return
+        with session.lock:
+            self.send_json(200, session.view())
+
+    def do_POST(self):
+        if self.headers.get("Origin") != self.server.origin:
+            self.send_json(403, {"error": "請使用測試系統提供的網址。"})
+            return
+        if self.path not in ("/api/session", "/api/action"):
+            self.send_json(404, {"error": "找不到這個操作。"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= MAX_BODY_BYTES or self.headers.get_content_type() != "application/json":
+                raise ValueError("請確認訊息長度與格式。")
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError("請確認訊息格式。")
+        except (ValueError, RecursionError):
+            self.send_json(400, {"error": "請確認訊息長度與格式。"})
+            return
+        session = self.session()
+        try:
+            if self.path == "/api/session":
+                if session is None:
+                    code = data.get("code", "")
+                    if self.server.access_code and (
+                        not isinstance(code, str)
+                        or not hmac.compare_digest(code.encode(), self.server.access_code.encode())
+                    ):
+                        self.send_json(403, {"error": "測試代碼不正確。"})
+                        return
+                    session = self.server.start_session()
+                secure = "; Secure" if self.server.origin.startswith("https://") else ""
+                with session.lock:
+                    self.send_json(200, session.view(),
+                                   Set_Cookie=f"pilot_session={session.id}; Path=/; HttpOnly; SameSite=Strict{secure}")
+                return
+            if session is None:
+                self.send_json(401, {"error": "測試場次已失效，請重新整理頁面。"})
+                return
+            with session.lock:
+                self.send_json(200, session.apply(data))
+        except ValueError as error:
+            self.send_json(400, {"error": str(error)})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--origin", help="Public HTTPS origin when using a reverse proxy")
+    parser.add_argument("--trace-dir", type=Path, default=Path("discovery-traces"))
+    parser.add_argument("--market-lookup", action="store_true",
+                        help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    try:
+        lookup = configured_lookup(os.environ)
+    except ValueError as error:
+        if args.market_lookup or os.getenv("DISCOVERY_SEARCH_MODE"):
+            parser.error(str(error))
+        lookup = None
+    origin = args.origin or f"http://127.0.0.1:{args.port}"
+    access_code = os.getenv("DISCOVERY_PILOT_CODE")
+    url = urlsplit(origin)
+    if args.origin and (
+        not access_code or url.scheme != "https" or not url.hostname
+        or url.path or url.query or url.fragment or url.username
+    ):
+        parser.error("--origin requires an HTTPS origin and DISCOVERY_PILOT_CODE")
+    try:
+        model = ChatCompletionsModel(
+            os.environ["DISCOVERY_MODEL_ENDPOINT"], os.environ["DISCOVERY_MODEL_NAME"],
+            api_key=os.getenv("DISCOVERY_MODEL_API_KEY") or None,
+            timeout=float(os.getenv("DISCOVERY_MODEL_TIMEOUT_SECONDS") or "20"),
+            max_completion_tokens=8192,
+        )
+        args.trace_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with PilotServer(("127.0.0.1", args.port), model=model, trace_dir=args.trace_dir,
+                         origin=origin, access_code=access_code, lookup=lookup) as server:
+            print(f"Pilot available at {origin}", flush=True)
+            server.serve_forever()
+    except (KeyError, OSError, ValueError) as error:
+        parser.error(str(error))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

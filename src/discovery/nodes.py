@@ -2,10 +2,12 @@
 
 from collections.abc import Callable
 from dataclasses import replace
+from http.client import HTTPException
 from typing import get_args
 
-from .domain import RequirementItem
+from .domain import RequirementItem, RequirementPatch, ReviseItem
 from .export import verification_note
+from .public_lookup import PublicSource
 from .state import (
     Action,
     DiscoveryGraphState,
@@ -144,6 +146,78 @@ def review_discovery(
     return {"review": result}
 
 
+def lookup_public_information(
+    state: DiscoveryGraphState, lookup: Callable[[], tuple[PublicSource, ...]],
+) -> DiscoveryGraphState:
+    previous = state["previous_outcome"]
+    continuation: DiscoveryGraphState = {
+        "review": previous.review,
+        "preview": Preview(state["base"].items),
+    }
+    try:
+        sources = lookup()
+    except (OSError, ValueError, TypeError, HTTPException, KeyError, AttributeError):
+        return {**continuation, "public_lookup_status": "unavailable"}
+    return {**continuation, "public_sources": sources,
+            "public_lookup_status": "results" if sources else "empty"}
+
+
+def repair_recording_gaps(
+    state: DiscoveryGraphState, repair: Callable[[DiscoveryGraphState], object],
+    validate: Callable[[DiscoveryGraphState], Preview], max_attempts: int,
+) -> DiscoveryGraphState:
+    review = state["review"]
+    gaps = tuple(finding for finding in review.findings if finding.recording_gap)
+    preview = state["preview"]
+    items = {item.id: item for item in preview.items if isinstance(item, RequirementItem)}
+    allowed: dict[str, set[str]] = {}
+    for finding in gaps:
+        for item_id in finding.item_ids:
+            allowed.setdefault(item_id, set()).update(finding.evidence_ids)
+    # Reserve the final provider attempt for the planner.
+    if len(state.get("model_attempts", ())) + 2 <= max_attempts and allowed:
+        try:
+            patch = RequirementPatch.model_validate(repair(state))
+            seen = set()
+            for op in patch.operations:
+                if not isinstance(op, ReviseItem) or op.item_id not in allowed or op.item_id in seen:
+                    raise ValueError("Unexpected repair target")
+                old = items.get(op.item_id)
+                if old is None or old.category != "open_question" or op.changes.get("category") not in (
+                    "decision", "requirement", "context"
+                ):
+                    raise ValueError("Repair must resolve a recorded open question")
+                evidence = allowed[op.item_id]
+                if not set(op.changes.get("evidence_ids", ())).issubset(evidence | set(old.evidence_ids)):
+                    raise ValueError("Unsupported repair evidence")
+                for field in ("stance_evidence_ids", "verification_evidence_ids", "decision_reason_evidence_ids"):
+                    if not set(op.changes.get(field, ())).issubset(evidence):
+                        raise ValueError("Unsupported repair evidence axis")
+                seen.add(op.item_id)
+            if seen != allowed.keys():
+                raise ValueError("Incomplete repair")
+            repaired = validate({
+                **state, "base": replace(state["base"], items=preview.items),
+                "raw_patch": patch.model_dump(mode="json"),
+            })
+            if repaired.rejected_operations or len(repaired.applied_operations) != len(seen):
+                raise ValueError("Repair did not validate")
+            return {
+                "preview": replace(
+                    repaired, applied_operations=preview.applied_operations + repaired.applied_operations,
+                    rejected_operations=preview.rejected_operations,
+                ),
+                "review": replace(review, findings=tuple(f for f in review.findings if not f.recording_gap)),
+            }
+        except EXPECTED_FAILURES as error:
+            warning = f"recording_repair: {type(error).__name__}"
+    else:
+        warning = "recording_repair: not_attempted"
+    if review.verdict == "converged":
+        return {"review": replace(review, verdict="inconclusive"), "action_warning": warning}
+    return {"action_warning": warning}
+
+
 def plan_and_reply(
     state: DiscoveryGraphState, plan: Callable[[DiscoveryGraphState], Action]
 ) -> DiscoveryGraphState:
@@ -175,6 +249,8 @@ def blocked_reply(state: DiscoveryGraphState) -> DiscoveryGraphState:
 
 
 def fallback(state: DiscoveryGraphState) -> DiscoveryGraphState:
+    if str(state.get("action_warning") or "").startswith("recording_repair:"):
+        return {"action": Action("這輪有已回答的問題尚未同步到草稿。你的回答已保留，不需要重答。", mode="defer")}
     if "preview" in state:
         return {
             "action": Action(
@@ -240,6 +316,7 @@ def commit_turn(
         turn_id,
         len(messages) + 1,
         is_control=event is not None,
+        public_sources=state.get("public_sources", ()),
     )
     messages += (assistant_message,)
     questions = base.questions
@@ -297,6 +374,7 @@ def commit_turn(
         tuple(state.get("model_attempts", ())),
         replace(action, target=TargetRef("item", target_id) if target_id else None),
         state.get("review_before_plan_failure"),
+        state.get("public_lookup_status"),
     )
     session = sessions.get(state["session_id"], Session())
     sessions[state["session_id"]] = Session(

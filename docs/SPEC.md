@@ -100,7 +100,7 @@ P0a 僅需要 PM 對話角色，以及在系統外閱讀實驗文件的評審；
 
 ### 5.1 P0a — Research Prototype
 
-最小交付物：單一 PM 多輪對話、結構化需求狀態、Typed Patch、問題歷史、Discovery Reviewer 與 Question Planner、收斂確認、Markdown 匯出、可重播的實驗 runner 與 metrics，及早期真人需求方 pilot。CLI 為預設介面；若 Streamlit 明顯方便人工 pilot，得以最小介面替代，不開發正式前端。
+最小交付物：單一 PM 多輪對話、結構化需求狀態、Typed Patch、問題歷史、Discovery Reviewer 與 Question Planner、收斂確認、Markdown 匯出、可重播的實驗 runner 與 metrics，及早期真人需求方 pilot。CLI 用於工程重播，真人 pilot 使用最小 B+R 網頁，可對話、查看草稿、暫停／繼續、確認與匯出。
 
 單一 LangGraph Discovery workflow；B 保留原有單次 proposal baseline；B+R 將需求萃取、確定性驗證、收斂審查及討論規劃分開。每輪保存合法修改並結束 invocation；整個 session 可跨任意輪迭代，正常完成需 Reviewer 建議收斂及使用者確認。可使用 in-memory repository 並將實驗紀錄寫入本地檔案；不要求 PostgreSQL 或跨輪持久化 checkpoint。若需要重啟後繼續互動，可選 SQLite，但不是 pilot 的前置條件。
 
@@ -200,7 +200,7 @@ Discovery Reviewer 讀取本輪驗證後的候選狀態、原始對話與實際�
 
 A/B 保留以隔離 stateful package；B vs B+R 比較獨立收斂審查、分離規劃及其額外 compute 的組合增益；A vs B+R 檢查產品原型整體價值。C/D 為既有可選分支，不是 B+R 的前置依賴。所有組共用強 discovery 原則、至多一個主要問題、同等可見互動機會與停止權；A/B 也應依下一步價值自然收斂，不刻意弱化。實驗可見 turn cap 僅為量測邊界，不是產品完成條件。只在開發集決定主要 held-out 比較，記錄計算量差異並另做資源匹配分析。
 
-先做授權真實補問抽樣（粗略機會估計）、A/A 雜訊、8–12 個配對案例 A/B 與 B+R；可分批先 A/B 再 B+R，但同一凍結 protocol。P0a 同時做 3–5 名真人需求方探索性 pilot（非 powered sample），不教 prompt、不提示缺欄，帶真實授權需求測試 CLI。C/D 與 A+N ablation 依 EVALUATION 啟動；不得因增加 reviewer 就宣稱有效。
+先做授權真實補問抽樣（粗略機會估計）、A/A 雜訊、8–12 個配對案例 A/B 與 B+R；可分批先 A/B 再 B+R，但同一凍結 protocol。P0a 同時做 3–5 名真人需求方探索性 pilot（非 powered sample），不教 prompt、不提示缺欄，帶真實授權需求使用 B+R 測試網頁。C/D 與 A+N ablation 依 EVALUATION 啟動；不得因增加 reviewer 就宣稱有效。
 
 ### 8.2 Data and judging
 
