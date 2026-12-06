@@ -242,3 +242,43 @@ that request. The planner receives up to three cited results. Source material
 helps compare options. Account permissions and actual update feasibility
 remain subject to RD verification. When the server has no search configuration,
 it runs the normal conversation without a search offer.
+
+### RD handoff pilot
+
+Once the browser has recorded draft items, **交給 RD** captures the current
+revision and creates an invite URL. Share it only with the intended reviewer.
+The invite lets RD view the submitted snapshot and send one reply. RD can use
+**用 AI 整理** to draft an editable response from their technical notes. Only
+**送出 RD 回覆** publishes it. The requester uses **查看 RD 回覆** and may accept
+or return the response. The disposition is tracked separately from their
+editable discovery draft. This pilot supports one handoff per in-memory
+session. Restarting the server invalidates invites. The local trace includes
+submitted RD notes and replies.
+
+## Multi-project platform via Docker Compose
+
+Set a unique `POSTGRES_PASSWORD` and the Discovery model configuration in
+`.env`, then start the database, migration job and app.
+
+```sh
+docker compose up -d --build
+docker compose exec app /app/.venv/bin/python -m discovery.platform_db add-user requester@example.com --workspace Demo
+docker compose exec app /app/.venv/bin/python -m discovery.platform_db add-user rd@example.com --workspace Demo
+```
+
+The command prompts privately for a password. The first account in a workspace
+administers its Enterprise Wiki. A workspace member can start a project with
+another workspace member. The creator maintains that project's Wiki, and both
+project members can start sessions. Each session records its requester and
+assigned RD. RD sees the assigned conversation in the project list and can
+read the submitted version once the requester hands it off. PostgreSQL holds
+login sessions, committed discovery state, submitted snapshots and review
+results. Existing memory-only pilot sessions are separate.
+
+Open [the platform](http://127.0.0.1:8766). The dashboard lists your projects
+and conversations and allows viewing and downloading scoped OKF bundles.
+Session Wiki is a read-only projection of saved discovery evidence and review.
+The RD view uses the submitted draft. Enterprise and Project Wiki are published
+rules maintained by the workspace administrator and project creator respectively.
+The platform supplies applicable published rules to Discovery as scoped context.
+Compose binds to localhost and retains its PostgreSQL volume across restarts.

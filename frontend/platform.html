@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SpecDialectic｜我的專案</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/platform.js" defer></script>
+</head>
+<body>
+  <header class="masthead"><a href="/">SpecDialectic</a><span>我的專案</span></header>
+  <main>
+    <section id="login" class="entry" hidden>
+      <h1>登入工作區</h1>
+      <form id="login-form">
+        <label>電子郵件 <input name="email" type="email" autocomplete="username" required></label>
+        <label>密碼 <input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="primary">登入</button>
+      </form>
+    </section>
+    <section id="dashboard" hidden>
+      <div class="section-header"><div><h1>我的專案與對話</h1><span id="account" class="muted"></span></div><button id="logout">登出</button></div>
+      <div id="workspaces" class="project-list"></div>
+    </section>
+    <section id="wiki-panel" class="discussion wiki-panel" hidden>
+      <div class="section-header"><h2 id="wiki-title">知識庫</h2><button id="wiki-close">關閉</button></div>
+      <div class="handoff-panel">
+        <div id="wiki-read" class="review-text"></div>
+        <form id="wiki-form" class="review-form" hidden>
+          <label for="wiki-body">共用規則與開發習慣</label>
+          <textarea id="wiki-body" rows="8" maxlength="6000"></textarea>
+          <button class="primary">儲存規則</button>
+        </form>
+        <button id="wiki-download">下載 OKF</button>
+      </div>
+    </section>
+    <p id="error" role="alert" hidden></p>
+  </main>
+</body>
+</html>

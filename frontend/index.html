@@ -54,6 +54,20 @@
           <button id="export">下載 Markdown</button>
         </div>
         <div id="draft-items" class="draft-items"></div>
+        <section class="handoff-panel" aria-label="RD 交接">
+          <button id="handoff" type="button">交給 RD</button>
+          <div id="handoff-detail" hidden>
+            <p id="handoff-revision" class="muted"></p>
+            <a id="rd-invite" target="_blank" rel="noopener noreferrer">開啟 RD 邀請連結</a>
+            <button id="refresh-review" type="button">查看 RD 回覆</button>
+            <p id="rd-reply" class="review-text" hidden></p>
+            <p id="rd-decision" class="muted" hidden></p>
+            <div id="rd-decisions" hidden>
+              <button id="accept-review" type="button">採納回覆</button>
+              <button id="return-review" type="button">退回回覆</button>
+            </div>
+          </div>
+        </section>
       </aside>
     </div>
     <p id="error" role="alert" hidden></p>

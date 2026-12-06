@@ -7,7 +7,7 @@
 
 ## 0. Scope lock
 
-P0a M0–M2 only. B and B+R mandatory for prototype and comparisons; C/D optional M3. A strong baseline remains. No PM/RD formal workflow, production UI, persistence, checkpointer, retrieval, Project Wiki or global wiki. Use CLI for engineering replays and a minimal B+R browser surface for the human pilot. Both use in-memory state and local traces with Python/Pydantic/LangGraph. Graph topology first is an engineering sequencing decision; do not use real evaluation cases to tune early mocks.
+P0a M0–M2 defines the research acceptance scope. B and B+R are mandatory for prototype and comparisons; C/D is optional M3. A strong baseline remains. The next engineering milestone is the bounded RD handoff pilot in §6. Use CLI for engineering replays and a minimal B+R browser surface for the human pilot. The existing prototype uses in-memory state and local traces with Python/Pydantic/LangGraph. Graph topology first is an engineering sequencing decision; do not use real evaluation cases to tune early mocks.
 
 ## 1. Milestones and exit checks
 
@@ -98,4 +98,47 @@ pilot. Human RD calibration and the measured-run freeze remain pending.
 
 ## 5. Open prerequisites and limits
 
-Actual provider/model/version, prompts, data consent and storage, fixtures, practical thresholds, reviewer rubric, cost limits, recruitment and human annotators remain open. No schedule or empirical result promised. Project Wiki in P1 only; global Wiki unscheduled. Formal gates and version semantics remain ROADMAP. This v1.1.0 plan reconstructs v1.0.0 from accessible source and adds topology-first sequencing and real pilot.
+Actual provider/model/version, prompts, data consent and storage, fixtures, practical thresholds, reviewer rubric, cost limits, recruitment and human annotators remain open. No schedule or empirical result promised. Project Wiki remains a P1 target, and workspace-wide Wiki remains unscheduled. Formal gates and version semantics remain in ROADMAP. This v1.1.0 plan reconstructs v1.0.0 from accessible source and adds topology-first sequencing and real pilot.
+
+## 6. Next milestone: persistent RD handoff pilot
+
+**Status:** Implemented in the Compose platform. The separate development pilot
+still uses in-memory state. The platform adds identity and restart recovery
+around one requester-to-RD handoff per discovery session.
+
+1. Add Docker Compose for the app, PostgreSQL and migrations. Preserve database
+   data across ordinary restart and run migrations on an empty database.
+2. Add login and server-side access checks. Store accounts, workspaces,
+   projects and memberships. Bind the requester and assigned RD to the review.
+3. Persist discovery sessions, messages, draft state and immutable handoff
+   snapshots. Save the RD's raw notes, approved reply, and requester
+   acceptance or return against the exact submitted version.
+4. Verify that two accounts can complete the handoff and resume it after a
+   Compose restart. Verify that another account cannot access or modify it
+   and that later draft edits do not change the submitted snapshot.
+
+The platform includes a source-backed Session Wiki and manually published
+Project and workspace rules, with OKF v0.3 download at all three scopes.
+Cross-scope promotion and richer retrieval remain later work as defined by
+[ROADMAP §3.1](./ROADMAP.md#31-scope-and-requirements-from-spec-54-fr-010--fr-011).
+The P0a evaluation and the later formal dual-gate acceptance remain defined
+in SPEC and ROADMAP.
+
+## 7. Next knowledge slice: iterative Session OKF
+
+**Status:** Planned. The current Session Wiki renders from the committed draft
+and RD reply on request. The export is an OKF bundle. The app currently supplies
+whole published Project and workspace rule bodies as context. Per-concept
+version storage and a LangGraph retrieval node are pending.
+
+1. Store versioned Session concepts and source references in PostgreSQL.
+   Build updates from committed messages, decisions, revisions and published
+   RD replies. Preserve prior versions and their evidence when choices change.
+2. Add a bounded retrieval node that returns relevant, labeled Session,
+   Project and Global concepts for the authorized turn. Supply these results
+   to extraction, review and planning.
+3. Verify an iterative case across restart. Record an initial decision and
+   rationale, revise it using later evidence, then retrieve the new decision
+   with its source. Confirm the earlier decision remains auditable, the
+   submitted snapshot remains stable, and an unrelated session cannot
+   retrieve either version.

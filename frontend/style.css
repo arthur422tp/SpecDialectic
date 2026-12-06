@@ -146,3 +146,17 @@ textarea { resize: vertical; }
 }
 .lookup-offer p { margin-bottom: .6rem; }
 .lookup-offer button + button { margin-inline-start: .4rem; }
+
+.handoff-panel { padding: 1rem 1.4rem; border-top: 1px solid var(--line); }
+.handoff-panel a { color: var(--accent); margin-inline-end: .5rem; }
+.review-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: .75rem 0; }
+.review-form { display: grid; gap: .65rem; margin: 1rem 0; }
+.review-form button { justify-self: start; }
+
+.project-list { display: grid; gap: 1rem; margin-top: 1rem; }
+.project-card, .project-section { padding: 1rem 1.25rem; }
+.project-card > h2, .project-section > h3 { display: inline-block; margin: 0 1rem .65rem 0; }
+.project-section { border-top: 1px solid var(--line); margin-top: .65rem; }
+.project-section a { color: var(--accent); }
+.session-row { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .45rem 0; }
+.wiki-panel { margin-top: 1.25rem; }

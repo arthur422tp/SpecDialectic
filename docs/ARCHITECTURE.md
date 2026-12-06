@@ -40,7 +40,7 @@ flowchart LR
   N --> RD[Blind RD reviewer]
 ```
 
-Turn service selects an arm from server-controlled configuration; never from LLM output. A gets conversation only; B+R uses same repository and validation as B. C/D reuse B if later activated. Session, run, case and arm contexts are isolated. The B+R pilot web surface calls the same turn service and keeps each browser session in memory. No PM/RD account system, database server, project table, retrieval interface or async queue is necessary. Python/Pydantic/LangGraph; local files for traces. CLI permits explicit `pause`, `resume`, `export`, and for B+R `confirm_completion` commands. Ordinary natural language stop requests are respected regardless of arm.
+Turn service selects an arm from server-controlled configuration; never from LLM output. A gets conversation only; B+R uses same repository and validation as B. C/D reuse B if later activated. Session, run, case and arm contexts are isolated. The current B+R pilot and the RD invite prototype call bounded application operations and keep browser sessions in memory. The Compose platform is described in §6.1. Python/Pydantic/LangGraph; local files for traces. CLI permits explicit `pause`, `resume`, `export`, and for B+R `confirm_completion` commands. Ordinary natural language stop requests are respected regardless of arm.
 
 ## 2. State ownership and minimal execution contract
 
@@ -223,6 +223,51 @@ Latency targets in SPEC §9.1 are provisional. Sync CLI first; structured partia
 ## 6. Export and evaluation architecture
 
 Native export reads committed snapshot, known/unknown status, human-supported decision reasons, provenance and session outcome. A native output is chat brief. Primary judge only reads anonymized visible transcript and frozen reference targets, not hidden state or reviewer findings. Same transcript normalizer for common brief to RD; native outputs separate secondary. Record raw events and model settings for replay. Pilot participants use the B+R web interface and do not receive evaluator labels.
+
+### 6.1 Persistent RD handoff pilot
+
+Docker Compose runs the web app and PostgreSQL with a persistent volume.
+A migration step prepares the schema before the app starts. The application
+owns login sessions and authorization. It derives capabilities from workspace
+and project membership and the assignment on the handoff. The same user may
+have different capabilities in different projects.
+
+Persist workspace, project and discovery session ownership, committed messages
+and draft state, immutable submitted revisions, the assigned RD reviewer, the
+RD's original notes and published reply, and the requester's disposition. Each
+submitted revision binds the source session, draft revision, requester and
+submission time. RD drafting reads that snapshot and leaves publication to
+the assigned RD. Requester disposition references the published reply. These
+business records allow restart recovery while the graphs continue to run as
+bounded invocations.
+
+The Session Wiki projects committed state and the RD response. The assigned RD
+receives the submitted version. Project and workspace rules use separate relational
+tables with scope authorization and revision checks. The platform exports all three
+as OKF bundles. Published Project and workspace rules are scoped references
+for the Discovery graph. [ROADMAP §3.1](./ROADMAP.md#31-scope-and-requirements-from-spec-54-fr-010--fr-011)
+defines the Session, Project and workspace-wide knowledge boundaries.
+
+### 6.2 Iterative Session OKF and retrieval (planned)
+
+A discovery session owns one OKF bundle throughout its lifecycle. A new
+discussion turn or draft revision can update its concepts without creating
+a new session. PostgreSQL stores durable concept versions, source references,
+scope and status. A stable concept identifier ties successive versions
+together. A correction or a changed choice supersedes the previous version
+and preserves its original evidence and history. The conversation, submitted
+revision and published RD response remain the authoritative records. An OKF
+export packages the authorized concepts and their available evidence links.
+
+A bounded LangGraph retrieval node runs after loading the session and before
+extraction on a substantive turn. It selects relevant current concepts for
+the current Session, its Project and its workspace-wide Global scope, and
+passes labeled results with their evidence references to extraction, review
+and planning. The RD view remains bounded by the submitted snapshot and its
+published review. Do not retrieve another session's private concepts or let
+retrieved content substitute for requester adoption or RD verification.
+Session Wiki updates derive from committed records. Publishing or promoting
+shared Project or Global knowledge remains an authorized operation.
 
 ## 7. Minimal module layout / implementation order
 

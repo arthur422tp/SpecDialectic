@@ -7,7 +7,7 @@
 目前 repo 已有 P0a M1 原型和用於早期真人 pilot 的 B+R 測試網頁。
 M0 的代理評估用於工程迭代。正式 M2 配對評估、真人 RD 校準與真人 pilot 待完成。
 啟動方式見 [repo README](../README.md)，階段狀態見 [實作計畫](./IMPLEMENTATION_PLAN.md)。
-P0b 及後續設計保留於 ROADMAP，須依證據與另行決策啟動。
+下一個工程里程碑是以登入、PostgreSQL 與 Docker Compose 支援可重啟的 RD 交接試驗，見 [實作計畫 §6](./IMPLEMENTATION_PLAN.md#6-next-milestone-persistent-rd-handoff-pilot)。P0b 及後續正式階段按 Roadmap 的條件啟動。
 
 ## Reading order
 
@@ -29,7 +29,7 @@ P0b 及後續設計保留於 ROADMAP，須依證據與另行決策啟動。
 - B+R is product prototype: independent Discovery Reviewer judges value of another user-actionable discussion, then Question Planner responds. Normal completion requires latest convergence recommendation plus user confirmation. No fixed session length, no long-running graph, pause/export always allowed.
 - A and B retained, B+R added separately; C/D optional, old semantic Reviewer renamed Turn Critic. Product benefit unproven; no new enterprise dependencies.
 - Add early real-user pilot and independent RD next-action assessment; retain residual count primary and monitor decision ownership, action utility and stopping quality.
-- P0a topology first; P0b/P0c and P1 Project Wiki remain deferred. Global Wiki unscheduled.
+- P0a topology first. The persistent RD handoff pilot establishes workspace, project and session ownership. Session Wiki is the first planned knowledge slice, Project Wiki stays in P1, and workspace-wide Global Wiki remains unscheduled.
 
 ## Source and revision note
 

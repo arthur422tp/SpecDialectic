@@ -1,4 +1,5 @@
 const get = (id) => document.getElementById(id);
+const platformSession = new URLSearchParams(location.search).get("session");
 const statusLabels = {
   exploring: "探索中",
   paused: "已暫停",
@@ -9,6 +10,12 @@ let current;
 let busy = false;
 
 async function request(path, data) {
+  if (platformSession) {
+    const command = data;
+    const action = !command ? "view" : command.action === "handoff" ? "handoff" : "explore";
+    path = "/api/platform";
+    data = { id: platformSession, action, command, revision: command?.revision };
+  }
   const options = data === undefined ? {} : {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -35,6 +42,7 @@ function controls() {
   get("confirm").hidden = !current.recommendation;
   get("composer").hidden = !active;
   get("lookup-offer").hidden = !active || !current.lookup_offer;
+  for (const id of ["handoff", "refresh-review", "accept-review", "return-review"]) get(id).disabled = busy;
   get("lookup").disabled = busy;
   get("skip-lookup").disabled = busy;
   for (const id of ["pause", "resume", "confirm", "send"]) get(id).disabled = busy;
@@ -106,6 +114,19 @@ function renderDraft(snapshot) {
   }
 }
 
+function renderHandoff(handoff) {
+  get("handoff").hidden = Boolean(handoff);
+  get("handoff-detail").hidden = !handoff;
+  if (!handoff) return;
+  get("handoff-revision").textContent = `送審草稿 · 版本 ${handoff.revision}`;
+  get("rd-invite").href = handoff.invite;
+  get("rd-reply").hidden = !handoff.reply;
+  get("rd-reply").textContent = handoff.reply ?? "";
+  get("rd-decisions").hidden = !handoff.reply || Boolean(handoff.decision);
+  get("rd-decision").hidden = !handoff.decision;
+  get("rd-decision").textContent = handoff.decision === "accepted" ? "已採納 RD 回覆" : "已退回 RD 回覆";
+}
+
 function presentAssistant(text) {
   const saved = /\n\nSaved draft \(revision (\d+)\):\n[\s\S]*$/.exec(text);
   const reply = saved ? text.slice(0, saved.index) : text;
@@ -171,6 +192,7 @@ async function render(snapshot, newReply = false) {
   get("workspace").hidden = false;
   get("status").textContent = statusLabels[snapshot.status];
   renderDraft(snapshot);
+  renderHandoff(snapshot.handoff);
   const messages = get("messages");
   messages.replaceChildren();
   if (!snapshot.messages.length) {
@@ -275,6 +297,23 @@ get("composer").addEventListener("submit", async (event) => {
   input.value = "";
   const sent = await act("message", { text });
   if (!sent && !input.value) input.value = original;
+});
+get("handoff").addEventListener("click", () => act("handoff", { revision: current.revision }));
+get("accept-review").addEventListener("click", () => act("review_decision", { decision: "accepted" }));
+get("return-review").addEventListener("click", () => act("review_decision", { decision: "returned" }));
+get("refresh-review").addEventListener("click", async () => {
+  if (busy) return;
+  busy = true;
+  controls();
+  try {
+    await render(await request("/api/session"));
+    showError(current.handoff.reply ? "" : "RD 尚未送出回覆。");
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    busy = false;
+    controls();
+  }
 });
 get("lookup").addEventListener("click", () => act("lookup", { lookup_offer: current.lookup_offer }));
 get("skip-lookup").addEventListener("click", () => act("skip_lookup", { lookup_offer: current.lookup_offer }));

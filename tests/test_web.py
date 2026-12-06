@@ -54,12 +54,19 @@ class PilotHTTPTests(unittest.TestCase):
         from discovery.web import PilotServer
 
         class Model:
-            def complete(self, prompt, _):
+            def complete(self, prompt, raw):
+                if "Rewrite the RD notes" in prompt:
+                    return '{"reply":"我們還要確認行情更新頻率。"}'
                 if "Independently evaluate" in prompt:
                     return '{"verdict":"converged","rationale":"Goal settled.","findings":[]}'
                 if "Follow the review" in prompt:
                     return '{"mode":"summarize","reply":"Daily counts."}'
-                return '{"operations":[]}'
+                evidence = json.loads(raw)["current_message"]["id"]
+                return json.dumps({"operations": [{
+                    "op": "add_item", "op_id": "goal",
+                    "item": {"category": "objective", "content": "Show daily counts.",
+                             "source": "human", "evidence_ids": [evidence]},
+                }]})
 
         with TemporaryDirectory() as directory:
             origin = "https://pilot.example.test"
@@ -99,6 +106,41 @@ class PilotHTTPTests(unittest.TestCase):
                 }, cookie)
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(raw)["status"], "completed")
+                status, _, raw = request("POST", "/api/action", {
+                    "action": "handoff", "revision": snapshot["revision"],
+                }, cookie)
+                self.assertEqual(status, 200)
+                handoff = json.loads(raw)["handoff"]
+                token = handoff["invite"].split("#")[1]
+                self.assertEqual(request("GET", "/rd")[0], 200)
+                self.assertEqual(request("POST", "/api/rd", {"action": "view", "token": "fake"})[0], 404)
+                status, _, raw = request("POST", "/api/rd", {"action": "view", "token": token})
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(raw)["items"][0]["content"], "Show daily counts.")
+                self.assertEqual(request("POST", "/api/action", {
+                    "action": "review_decision", "decision": "accepted", "token": token,
+                })[0], 401)
+                status, _, raw = request("POST", "/api/rd", {
+                    "action": "rewrite", "token": token, "notes": "Need source check.",
+                })
+                self.assertEqual(status, 200)
+                self.assertIn("確認行情", json.loads(raw)["draft_reply"])
+                _, _, raw = request("GET", "/api/session", cookie=cookie)
+                self.assertIsNone(json.loads(raw)["handoff"]["reply"])
+                write = {"action": "submit", "token": token,
+                         "notes": "Need source check.", "reply": "RD edited this reply."}
+                self.assertEqual(request("POST", "/api/rd", write)[0], 200)
+                self.assertEqual(request("POST", "/api/rd", write)[0], 400)
+                status, _, raw = request("POST", "/api/action", {
+                    "action": "review_decision", "decision": "accepted",
+                }, cookie)
+                self.assertEqual(status, 200)
+                result = json.loads(raw)
+                self.assertEqual(result["handoff"]["decision"], "accepted")
+                self.assertEqual(result["handoff"]["reply"], "RD edited this reply.")
+                self.assertEqual(result["draft"], snapshot["draft"].replace(
+                    "Awaiting requester confirmation", "Confirmed by requester",
+                ))
             finally:
                 connection.close()
                 server.shutdown()

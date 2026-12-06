@@ -39,7 +39,7 @@ P0b Checklist 為業務狀態投影，而非模型自評；「已確認」必須
 
 將同一 Discovery Engine 接到 PM Workspace。左側 session/navigation、中央自然對話及草稿、右側可見且可編輯的狀態與 Checklist。使用者修正或撤銷經明確 application command 與同一 domain validation，避免以 LLM 直接覆寫。Checklist 是 committed state / confirmation 的 projection，不是模型評分。
 
-依重啟恢復及多使用者需求決定 SQLite 或 PostgreSQL；只有真正需要跨輪 graph execution recovery（例如 interrupt/resume）才考慮持久化 checkpointer。Reviewer 預設是否啟用取決於 H4 與實測 latency。
+持久化交接試驗已選 PostgreSQL，與應用程式及 migrations 由 Docker Compose 啟動。P0b 可沿用該儲存基礎。只有真正需要跨輪 graph execution recovery（例如 interrupt/resume）才考慮持久化 checkpointer。Reviewer 預設是否啟用取決於 H4 與實測 latency。
 
 ### 1.4 Domain concepts (from DOMAIN_MODEL §7)
 
@@ -52,7 +52,7 @@ P0a 是單程序、依序處理的 runner，同一 session 不會有並行 turn�
 - **Turn 重放冪等：** 已 commit 但 client 未收到回覆時，以原 turn ID 取回原 outcome，不重做 LLM 或 Patch；同 turn ID 搭配不同輸入時拒絕；區分同 ID retry 與使用者以新 turn ID 再次提交相同文字。
 - **Expected revision 檢查：** commit 時比對 base revision，拒絕過期候選。
 - **交付狀態：** QuestionEvent 的 `delivery: unknown | returned | failed`，以及 C 的 `previous_delivery_failed` 重問理由；`unknown` / `failed` 不視為確定已曝光。
-- **持久化與重啟恢復：** SQLite 或 PostgreSQL；只有真正需要跨輪 graph execution recovery（例如 interrupt/resume）時才考慮持久化 checkpointer。
+- **持久化與重啟恢復：** 持久化交接試驗選用 PostgreSQL；只有真正需要跨輪 graph execution recovery（例如 interrupt/resume）時才考慮持久化 checkpointer。
 
 ## 2. P0c — Negotiation MVP
 
@@ -141,7 +141,21 @@ P1：獨立 RD Technical Review Graph、每個 Project 各自的 LLM Wiki、具�
 
 例：RD 確認某 KPI API 每五分鐘更新，經核准納入該 Project Wiki；數月後 PM 提出秒級通知，Discovery Graph 可引用此限制並詢問時效取捨，而非重新請 RD 發現同一事實。
 
-Global / Organization Wiki、跨專案共享與 Knowledge Promotion 僅為未排期 Future option；P1 不建立 global provider、同步、跨專案檢索或自動提升機制。未來若有實際需求，須獨立授權、驗證適用性與人工批准，不能因多個專案有相似筆記就自動共享。
+#### Wiki 的適用範圍與推出順序
+
+| 範圍 | 歸屬與內容 | 排程 |
+| --- | --- | --- |
+| Session LLM Wiki | 每個探索 session 各有一份 OKF 知識庫，隨多輪探索、需求改版和 RD 回覆累積。保留決策、理由、待驗證事項及原始證據引用，依 session 權限讀取。 | 已有唯讀投影與 OKF 匯出；持久版本、來源關聯與輪內檢索待實作。 |
+| Project LLM Wiki | 同一 Project 內跨 session 可重用的資料定義、規格、已驗證限制與決策。 | 保留 P1 目標，依專案重用情境啟動。 |
+| Global LLM Wiki（工作區共用） | 某家公司或合作團隊的規定、開發習慣與審查準則。以工作區為授權邊界，條目須有擁有者、適用範圍及人工批准。 | 在 Project 知識循環驗證後評估，未排期。 |
+
+平台以 workspace → project → discovery session 作為資料與權限歸屬。首批
+PostgreSQL migration 保存帳號、成員、對話及版本化交接。平台的 Session Wiki
+從草稿與 RD 回覆產生；Project 與工作區共用規則由各自有權限的人發布。三種
+範圍均提供 OKF v0.3 匯出。完整知識提案、來源關聯管理、審核與進階檢索
+依後續知識情境擴充。
+Session 摘要是衍生資料，原始對話與送審快照仍是證據。跨範圍提升須經有權
+人員批准並驗證適用性。工作區共用 Wiki 的可見性由工作區授權決定。
 
 ### 3.2 Architecture (from ARCHITECTURE §8.3)
 
@@ -161,7 +175,10 @@ flowchart LR
 
 保留原本的雙 Graph 設計：各自獨立編譯，每輪執行有界；PM 可編輯草稿，RD 只能針對指定 submitted version 討論與提出候選技術評估。RD review thread 綁定送審版本；新版本只帶入經授權且仍適用的上下文，不自動重播全部舊對話或沿用失效批准。
 
-Wiki 檢索為唯讀上下文、具來源和適用性；知識更新是另一個需人工批准的工作流。不在普通對話直接寫入 Wiki。是否採 OKF、keyword / hierarchical retrieval 或更進階檢索，依知識實驗結果決定。P0a 不需為這些能力預留空 provider。
+Wiki 檢索提供具來源和適用性的唯讀上下文。Session Wiki 可從已提交的
+場次紀錄更新衍生條目；Project 與工作區共用 Wiki 的發布或跨範圍提升仍需
+有權人員批准。OKF v0.3 是目前的內容與交換格式；關鍵字、階層式或其他檢索
+策略依知識實驗結果選擇。
 
 ### 3.3 Domain concepts (from DOMAIN_MODEL §7)
 

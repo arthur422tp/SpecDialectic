@@ -25,7 +25,7 @@
 | DD-014 | Separate Handoff and Development Gate with human authority | accepted target; deferred — ROADMAP §2.3 |
 | DD-015 | Versioned negotiation, PM/RD workspaces | deferred — ROADMAP §2 |
 | DD-016 | Logical LLM Wiki per project, authorized reuse and human-approved updates | accepted target; deferred to P1 — ROADMAP §3 |
-| DD-017 | Global Wiki and cross-project promotion | unscheduled future option — ROADMAP §3.1 |
+| DD-017 | Workspace-wide Global Wiki and cross-project promotion | explicitly workspace-scoped, unscheduled — ROADMAP §3.1 |
 | DD-018 | Learned ranking, numeric adaptive stopping, advanced retrieval | deferred — ROADMAP §4.2 |
 | DD-019 | Unbounded internal loops, AI approvals, forced every-utterance review | rejected — SPEC §1–2 |
 | DD-020 | Product goal is decision-guided requirement formation, not information collection alone | accepted — SPEC §1–3; H7 experimental |
@@ -35,6 +35,8 @@
 | DD-024 | Early novice requester pilot in P0a, independent RD teach-back | accepted protocol; 3–5 tentative sample — EVALUATION §4.2 |
 | DD-025 | First B+R implementation separate calls extract/review/plan, three ordinary, four total attempts | accepted initial implementation choice; measure cost — ARCHITECTURE §3A |
 | DD-026 | Residual count retained primary; decision ownership and mutual explanation required for product interpretation | accepted — EVALUATION §6–10 |
+| DD-027 | Persistent RD handoff pilot | PostgreSQL + Docker Compose, account identity and scoped authorization — IMPLEMENTATION_PLAN §6 |
+| DD-028 | Session, Project and workspace-wide Wiki | boundaries defined now; Wiki schema and retrieval follow the first use case — ROADMAP §3.1 |
 
 ## 2. Open decisions
 

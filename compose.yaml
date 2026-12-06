@@ -1,0 +1,40 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: dialectic
+      POSTGRES_DB: dialectic
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, dialectic, -d, dialectic]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  migrate:
+    build: .
+    command: ["/app/.venv/bin/python", "-m", "discovery.platform_db", "migrate"]
+    environment: &database
+      PGHOST: db
+      PGUSER: dialectic
+      PGDATABASE: dialectic
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+  app:
+    build: .
+    env_file: .env
+    environment:
+      <<: *database
+      PLATFORM_ORIGIN: ${PLATFORM_ORIGIN:-http://127.0.0.1:8766}
+      PLATFORM_BIND: 0.0.0.0
+      PLATFORM_PORT: 8766
+    ports:
+      - "127.0.0.1:8766:8766"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+volumes:
+  postgres-data:

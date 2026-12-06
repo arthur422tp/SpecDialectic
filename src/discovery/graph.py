@@ -99,6 +99,12 @@ class DiscoveryGraph:
         )
         return state["committed_outcome"]
 
+    def export_session(self, session_id: str) -> Session:
+        return self._sessions.get(session_id, Session())
+
+    def restore_session(self, session_id: str, session: Session) -> None:
+        self._sessions[session_id] = session
+
     def export_snapshot(self, session_id: str) -> Snapshot:
         return self._sessions.get(session_id, Session()).snapshot
 

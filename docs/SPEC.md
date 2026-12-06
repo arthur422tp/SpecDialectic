@@ -102,11 +102,11 @@ P0a 僅需要 PM 對話角色，以及在系統外閱讀實驗文件的評審；
 
 最小交付物：單一 PM 多輪對話、結構化需求狀態、Typed Patch、問題歷史、Discovery Reviewer 與 Question Planner、收斂確認、Markdown 匯出、可重播的實驗 runner 與 metrics，及早期真人需求方 pilot。CLI 用於工程重播，真人 pilot 使用最小 B+R 網頁，可對話、查看草稿、暫停／繼續、確認與匯出。
 
-單一 LangGraph Discovery workflow；B 保留原有單次 proposal baseline；B+R 將需求萃取、確定性驗證、收斂審查及討論規劃分開。每輪保存合法修改並結束 invocation；整個 session 可跨任意輪迭代，正常完成需 Reviewer 建議收斂及使用者確認。可使用 in-memory repository 並將實驗紀錄寫入本地檔案；不要求 PostgreSQL 或跨輪持久化 checkpoint。若需要重啟後繼續互動，可選 SQLite，但不是 pilot 的前置條件。
+單一 LangGraph Discovery workflow；B 保留原有單次 proposal baseline；B+R 將需求萃取、確定性驗證、收斂審查及討論規劃分開。每輪保存合法修改並結束 invocation；整個 session 可跨任意輪迭代，正常完成需 Reviewer 建議收斂及使用者確認。工程與評估 runner 可使用 in-memory repository，並將實驗紀錄寫入本地檔案。下一個有登入的持久化 RD 交接試驗採 PostgreSQL 與 Docker Compose，驗收範圍見 [IMPLEMENTATION_PLAN.md §6](./IMPLEMENTATION_PLAN.md#6-next-milestone-persistent-rd-handoff-pilot)。
 
 Discovery Reviewer 為 B+R 產品原型的必要節點；B 保留為不含此節點的對照。另一個 Turn Critic 預設 OFF，SHADOW／ACTIVE 為可選 M3。Ranking formula 不列入必做項目。先完成 A/B，接著完成 B+R 與同一 pilot 對照（見 §8）；C 只有在 B trace 出現目標錯誤時才實作，D 須有 SHADOW 證據。
 
-ROADMAP 所列的機制（正式交接與雙 Gate、提交版本、RD 工作區、正式追問、Accepted Baseline、跨角色權限、context epoch、digest、持久化 checkpointer、Wiki、企業整合）都不在 P0a 實作，也不預建空抽象層。
+正式雙 Gate、Accepted Baseline、完整 RD 協商工作區、正式追問、context epoch、digest、持久化 checkpointer、Wiki 與企業整合仍由 ROADMAP 保留。收集交接證據的工程試驗依實作計畫 §6 驗收，P0a 研究驗收依 §10。
 
 ### 5.2 P0b and later (`deferred`)
 
@@ -301,7 +301,7 @@ P0a 的完成條件是交付可重播 A/B/B+R 原型、配對 pilot 及真人 pi
 | M3 (optional experiment) | 先在 B trace 標註 C 所針對的錯誤率，確實發生才實作 C 篩選；Turn Critic SHADOW；有充分理由才實作 D ACTIVE | C 的目標錯誤機會比例、個別增益及額外成本報告 |
 | M4+ (deferred) | P0b / P0c / P1，見 ROADMAP §5 | 依 §10.2 逐階段決定 |
 
-Python、Pydantic、LangGraph 為 P0a 建議技術；CLI / local files 為最小實作選擇。React、FastAPI、PostgreSQL、Langfuse、Docker Compose 為後續候選，依實際需求引入，不是當前驗收條件。
+Python、Pydantic、LangGraph 為 P0a 技術，CLI 與本地 traces 支援工程重播。持久化 RD 交接試驗已選 PostgreSQL 與 Docker Compose。React、FastAPI、Langfuse 仍為後續候選。每個探索 session 應有自己的可迭代 OKF 知識庫，作為後續討論的記憶與原始證據的索引。Session、Project 與工作區共用 Wiki 的適用範圍見 [ROADMAP.md §3.1](./ROADMAP.md#31-scope-and-requirements-from-spec-54-fr-010--fr-011)。
 
 ## 12. Research directions and open decisions
 

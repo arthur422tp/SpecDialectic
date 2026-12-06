@@ -18,6 +18,7 @@ from .domain import RequirementItem
 from .export import render_draft
 from .llm import ChatCompletionsModel, build_model_br
 from .public_lookup import configured_lookup
+from .rd_review import Handoff, build_rd_reply_graph, review_text
 from .runner import private_file, record, turn_fields
 
 
@@ -33,6 +34,7 @@ class PilotSession:
         self.id = uuid4().hex
         self.lock = Lock()
         self.lookup_offer = None
+        self.handoff = None
 
     def view(self):
         snapshot = self.graph.export_snapshot(self.id)
@@ -41,6 +43,8 @@ class PilotSession:
             "revision": snapshot.revision,
             "recommendation": asdict(snapshot.recommendation) if snapshot.recommendation else None,
             "lookup_offer": self.lookup_offer,
+            "handoff": ({**self.handoff.view(), "invite": f"/rd#{self.handoff.token}"}
+                        if self.handoff else None),
             "messages": [
                 {
                     "role": message.role, "text": message.text,
@@ -89,6 +93,12 @@ class PilotSession:
                 outcome = self.graph.turn(self.id, lookup_turn_id=offer)
                 fields.update(turn_fields(before, outcome))
             self.lookup_offer = None
+        elif action == "review_decision":
+            if self.handoff is None:
+                raise ValueError("目前沒有送審草稿。")
+            self.handoff.decide(data.get("decision"))
+            fields["decision"] = self.handoff.decision
+            fields["submitted_revision"] = self.handoff.revision
         elif action == "pause":
             if before.status not in ("exploring", "awaiting_confirmation"):
                 raise ValueError("目前無法暫停。")
@@ -124,6 +134,8 @@ class PilotServer(ThreadingHTTPServer):
         self.origin = origin
         self.access_code = access_code
         self.sessions = {}
+        self.handoffs = {}
+        self.rd_graph = build_rd_reply_graph(model.complete)
         self.sessions_lock = Lock()
         self.files = ExitStack()
         super().__init__(address, PilotHandler)
@@ -158,6 +170,7 @@ class PilotHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         for name, value in headers.items():
@@ -179,6 +192,7 @@ class PilotHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         assets = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+                  "/rd": ("rd.html", "text/html"), "/rd.js": ("rd.js", "text/javascript"),
                   "/style.css": ("style.css", "text/css")}
         if self.path in assets:
             filename, media_type = assets[self.path]
@@ -198,7 +212,7 @@ class PilotHandler(BaseHTTPRequestHandler):
         if self.headers.get("Origin") != self.server.origin:
             self.send_json(403, {"error": "請使用測試系統提供的網址。"})
             return
-        if self.path not in ("/api/session", "/api/action"):
+        if self.path not in ("/api/session", "/api/action", "/api/rd"):
             self.send_json(404, {"error": "找不到這個操作。"})
             return
         try:
@@ -210,6 +224,9 @@ class PilotHandler(BaseHTTPRequestHandler):
                 raise ValueError("請確認訊息格式。")
         except (ValueError, RecursionError):
             self.send_json(400, {"error": "請確認訊息長度與格式。"})
+            return
+        if self.path == "/api/rd":
+            self.handle_rd(data)
             return
         session = self.session()
         try:
@@ -232,9 +249,56 @@ class PilotHandler(BaseHTTPRequestHandler):
                 self.send_json(401, {"error": "測試場次已失效，請重新整理頁面。"})
                 return
             with session.lock:
-                self.send_json(200, session.apply(data))
+                if data.get("action") == "handoff":
+                    self.create_handoff(session, data.get("revision"))
+                else:
+                    self.send_json(200, session.apply(data))
         except ValueError as error:
             self.send_json(400, {"error": str(error)})
+
+
+    def create_handoff(self, session, expected_revision):
+        snapshot = session.graph.export_snapshot(session.id)
+        if session.handoff is None:
+            if not snapshot.items or expected_revision != snapshot.revision:
+                raise ValueError("請先查看目前的草稿版本。")
+            handoff = Handoff.create(snapshot.revision, render_draft(snapshot), snapshot.items)
+            session.handoff = handoff
+            with self.server.sessions_lock:
+                self.server.handoffs[handoff.token] = session
+            record(session.trace, session.id, "br", "handoff", submitted_revision=handoff.revision)
+        self.send_json(200, session.view())
+
+    def handle_rd(self, data):
+        token = data.get("token")
+        with self.server.sessions_lock:
+            session = self.server.handoffs.get(token) if isinstance(token, str) else None
+        if session is None:
+            self.send_json(404, {"error": "RD 邀請不存在或已失效。"})
+            return
+        with session.lock:
+            handoff = session.handoff
+            action = data.get("action")
+            try:
+                if action == "rewrite":
+                    if handoff.reply is not None:
+                        raise ValueError("這份草稿已有一筆 RD 回覆。")
+                    notes = review_text(data.get("notes"))
+                    result = self.server.rd_graph.invoke({"draft": handoff.draft, "notes": notes})
+                    self.send_json(200, {"draft_reply": result["reply"]})
+                    return
+                if action == "submit":
+                    handoff.submit(data.get("notes"), data.get("reply"))
+                    record(session.trace, session.id, "br", "rd_reply",
+                           submitted_revision=handoff.revision,
+                           notes=handoff.notes, reply=handoff.reply)
+                elif action != "view":
+                    raise ValueError("無法辨識這個操作。")
+            except (ValueError, TypeError, KeyError, OSError) as error:
+                message = "目前無法整理回覆。你仍可手動編輯並送出。" if action == "rewrite" else str(error)
+                self.send_json(400, {"error": message})
+                return
+            self.send_json(200, handoff.view())
 
 
 def main():
