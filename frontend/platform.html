@@ -10,6 +10,17 @@
 <body>
   <header class="masthead"><a href="/">SpecDialectic</a><span>我的專案</span></header>
   <main>
+    <section id="setup" class="entry" hidden>
+      <h1>設定模型 API</h1>
+      <p>初次啟動請使用伺服器日誌中的一次性設定代碼。設定會供整個平台使用。</p>
+      <form id="setup-form" class="review-form">
+        <label>一次性設定代碼 <input name="setup_token" type="password" autocomplete="off" required></label>
+        <label>完整 Chat Completions 網址 <input name="endpoint" type="url" required placeholder="https://api.example.com/v1/chat/completions"></label>
+        <label>模型名稱 <input name="model" required></label>
+        <label>API 金鑰（依模型服務需求） <input name="api_key" type="password" autocomplete="off"></label>
+        <button class="primary">儲存設定</button>
+      </form>
+    </section>
     <section id="login" class="entry" hidden>
       <h1>登入工作區</h1>
       <form id="login-form">

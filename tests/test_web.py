@@ -3,8 +3,8 @@ import unittest
 from unittest.mock import Mock
 
 from discovery.domain import RequirementItem
-from discovery.state import Snapshot
 from discovery.runner import ARM_BUILDERS
+from discovery.state import Snapshot
 from discovery.web import PilotSession
 
 
@@ -92,6 +92,40 @@ class PilotSessionTests(unittest.TestCase):
 
 
 class PilotHTTPTests(unittest.TestCase):
+    def test_local_pilot_accepts_model_settings_from_start_form(self):
+        import json
+        from http.client import HTTPConnection
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from threading import Thread
+
+        from discovery.web import PilotServer
+
+        origin = "http://127.0.0.1:8765"
+        with TemporaryDirectory() as directory, PilotServer(
+            ("127.0.0.1", 0), model=None, trace_dir=Path(directory), origin=origin, access_code=None,
+        ) as server:
+            worker = Thread(target=server.serve_forever)
+            worker.start()
+            connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                connection.request("GET", "/api/session")
+                response = connection.getresponse()
+                self.assertTrue(json.loads(response.read())["needs_model"])
+                settings = {"endpoint": "https://model.example.invalid/v1/chat/completions",
+                            "model": "test-model", "api_key": "test-key"}
+                connection.request("POST", "/api/session", json.dumps({
+                    "mode": "quick", "model_settings": settings,
+                }), {"Origin": origin, "Content-Type": "application/json"})
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertNotIn(b"test-key", response.read())
+                self.assertEqual(next(iter(server.sessions.values())).strategy, "b")
+            finally:
+                connection.close()
+                server.shutdown()
+                worker.join()
+
     def test_separate_browsers_and_confirmation_over_http(self):
         import json
         from http.client import HTTPConnection
@@ -119,7 +153,7 @@ class PilotHTTPTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             origin = "https://pilot.example.test"
             server = PilotServer(("127.0.0.1", 0), model=Model(),
-                                 trace_dir=Path(directory), origin=origin, access_code="code", strategy="br")
+                                 trace_dir=Path(directory), origin=origin, access_code="code")
             worker = Thread(target=server.serve_forever)
             worker.start()
             connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
@@ -135,7 +169,7 @@ class PilotHTTPTests(unittest.TestCase):
             try:
                 self.assertEqual(request("GET", "/")[0], 200)
                 self.assertEqual(request("POST", "/api/session", {"code": "wrong"})[0], 403)
-                status, cookie, _ = request("POST", "/api/session", {"code": "code"})
+                status, cookie, _ = request("POST", "/api/session", {"code": "code", "mode": "review"})
                 self.assertEqual(status, 200)
                 self.assertIn("HttpOnly; SameSite=Strict; Secure", cookie)
                 cookie = cookie.split(";", 1)[0]

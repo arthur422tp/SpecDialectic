@@ -75,7 +75,7 @@ h2 { font-size: 1.2rem; }
 .actions, #composer { padding: 0 1.4rem 1rem; display: flex; flex-wrap: wrap; gap: .6rem; }
 #composer { display: grid; }
 #send { justify-self: end; }
-button, input, textarea { font: inherit; }
+button, input, select, textarea { font: inherit; }
 button {
   border-radius: 8px;
   border: 1px solid #bdccc2;
@@ -87,7 +87,7 @@ button {
 button.primary { color: white; background: var(--accent); border-color: var(--accent); }
 button:disabled { opacity: .6; cursor: wait; }
 :focus-visible { outline: 3px solid #5f9a78; outline-offset: 2px; }
-input, textarea {
+input, select, textarea {
   width: 100%;
   padding: .6rem .75rem;
   border: 1px solid #bdccc2;
@@ -160,3 +160,11 @@ textarea { resize: vertical; }
 .project-section a { color: var(--accent); }
 .session-row { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .45rem 0; }
 .wiki-panel { margin-top: 1.25rem; }
+
+#model-settings {
+  border: 1px solid #bdccc2;
+  border-radius: 8px;
+  padding: .75rem;
+  margin: 0;
+}
+#model-settings label { display: block; margin-bottom: .5rem; }

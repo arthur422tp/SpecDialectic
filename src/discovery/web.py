@@ -16,7 +16,8 @@ from uuid import uuid4
 from .domain import RequirementItem
 from .errors import UserInputError
 from .export import render_draft
-from .llm import ChatCompletionsModel, build_web_graph
+from .llm import build_web_graph
+from .model_setup import environment_model, make_model, model_settings, session_strategy
 from .public_lookup import startup_lookup
 from .rd_review import Handoff, build_rd_reply_graph, review_text
 from .runner import private_file, record, turn_fields
@@ -178,7 +179,7 @@ class PilotServer(BoundedHTTPServer):
         self.access_code = access_code
         self.sessions = {}
         self.handoffs = {}
-        self.rd_graph = build_rd_reply_graph(model.complete)
+        self.rd_graph = build_rd_reply_graph(self.complete)
         self.sessions_lock = Lock()
         super().__init__(address, PilotHandler)
 
@@ -199,18 +200,29 @@ class PilotServer(BoundedHTTPServer):
             finally:
                 session.lock.release()
 
-    def start_session(self):
+    def complete(self, *args):
+        if self.model is None:
+            raise UserInputError("請先完成模型設定。")
+        return self.model.complete(*args)
+
+    def start_session(self, data=None):
+        data = data or {}
+        strategy = session_strategy(data, self.strategy)
         with self.sessions_lock:
             self.reap_sessions()
+            if self.model is None:
+                if self.access_code:
+                    raise UserInputError("請聯絡 pilot 管理者完成模型設定。")
+                self.model = make_model(model_settings(data.get("model_settings") or {}))
             if len(self.sessions) >= MAX_SESSIONS:
                 raise UserInputError("測試場次已額滿。")
             session_id = uuid4().hex
-            graph = build_web_graph(self.strategy, self.model.complete, lookup=self.lookup)
+            graph = build_web_graph(strategy, self.complete, lookup=self.lookup)
             trace = open(self.trace_dir / f"{session_id}.jsonl", "x", encoding="utf-8", opener=private_file)
-            session = PilotSession(graph, trace, strategy=self.strategy)
+            session = PilotSession(graph, trace, strategy=strategy)
             session.id = session_id
             self.sessions[session_id] = session
-            record(trace, session_id, self.strategy, "start", surface="web")
+            record(trace, session_id, strategy, "start", surface="web")
             return session
 
     def server_close(self):
@@ -267,7 +279,8 @@ class PilotHandler(BaseHTTPRequestHandler):
             return
         session = self.session()
         if session is None:
-            self.send_json(401, {"requires_code": bool(self.server.access_code)})
+            self.send_json(401, {"requires_code": bool(self.server.access_code),
+                                 "needs_model": self.server.model is None and not self.server.access_code})
             return
         with session.lock:
             self.send_json(200, session.view())
@@ -303,7 +316,7 @@ class PilotHandler(BaseHTTPRequestHandler):
                     ):
                         self.send_json(403, {"error": "測試代碼不正確。"})
                         return
-                    session = self.server.start_session()
+                    session = self.server.start_session(data)
                 secure = "; Secure" if self.server.origin.startswith("https://") else ""
                 with session.lock:
                     self.send_json(200, session.view(),
@@ -376,13 +389,14 @@ class PilotHandler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--origin", help="Public HTTPS origin when using a reverse proxy")
     parser.add_argument("--trace-dir", type=Path, default=Path("discovery-traces"))
     parser.add_argument("--market-lookup", action="store_true",
                         help=argparse.SUPPRESS)
     args = parser.parse_args()
     strategy = os.getenv("DISCOVERY_WEB_STRATEGY", "b")
-    lookup = startup_lookup(os.environ, strategy, requested=args.market_lookup)
+    lookup = startup_lookup(os.environ, "br", requested=args.market_lookup)
     origin = args.origin or f"http://127.0.0.1:{args.port}"
     access_code = os.getenv("DISCOVERY_PILOT_CODE")
     url = urlsplit(origin)
@@ -392,14 +406,11 @@ def main():
     ):
         parser.error("--origin requires an HTTPS origin and DISCOVERY_PILOT_CODE")
     try:
-        model = ChatCompletionsModel(
-            os.environ["DISCOVERY_MODEL_ENDPOINT"], os.environ["DISCOVERY_MODEL_NAME"],
-            api_key=os.getenv("DISCOVERY_MODEL_API_KEY") or None,
-            timeout=float(os.getenv("DISCOVERY_MODEL_TIMEOUT_SECONDS") or "20"),
-            max_completion_tokens=8192,
-        )
+        model = environment_model()
+        if access_code and model is None:
+            parser.error("A shared pilot requires model configuration on the host.")
         args.trace_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with PilotServer(("127.0.0.1", args.port), model=model, trace_dir=args.trace_dir,
+        with PilotServer((args.bind, args.port), model=model, trace_dir=args.trace_dir,
                          origin=origin, access_code=access_code, lookup=lookup,
                          strategy=strategy) as server:
             print(f"Pilot available at {origin}", flush=True)

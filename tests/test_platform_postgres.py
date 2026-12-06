@@ -83,7 +83,7 @@ class PlatformPostgresTests(unittest.TestCase):
         origin = "http://127.0.0.1:8766"
 
         def start(**options):
-            server = PlatformServer(("127.0.0.1", 0), origin=origin, model=Model(), **options)
+            server = PlatformServer(("127.0.0.1", 0), origin=origin, model=options.pop("model", Model()), **options)
             worker = Thread(target=server.serve_forever)
             worker.start()
             return server, worker
@@ -93,13 +93,13 @@ class PlatformPostgresTests(unittest.TestCase):
             worker.join()
             server.server_close()
 
-        def request(action, cookie=None, **fields):
+        def request(action, cookie=None, *, path="/api/platform", **fields):
             with_connection = HTTPConnection("127.0.0.1", server.server_port, timeout=10)
             try:
                 headers = {"Origin": origin, "Content-Type": "application/json"}
                 if cookie:
                     headers["Cookie"] = cookie
-                with_connection.request("POST", "/api/platform",
+                with_connection.request("POST", path,
                                         json.dumps({"action": action, **fields}), headers)
                 response = with_connection.getresponse()
                 body = response.read()
@@ -160,7 +160,7 @@ class PlatformPostgresTests(unittest.TestCase):
             self.assertEqual(request("wiki_view", rd, scope="workspace", id=workspace)[1]["body"], "Release rules")
             self.assertEqual(request("wiki_view", other, scope="project", id=project)[0], 404)
             self.assertEqual(request("wiki_save", owner, scope="project", id=project, revision=0, body="Project convention")[0], 200)
-            status, created, _ = request("create_session", owner, project_id=project, rd_email="rd@test.invalid", title="Orders")
+            status, created, _ = request("create_session", owner, project_id=project, rd_email="rd@test.invalid", title="Orders", mode="review")
             self.assertEqual(status, 200, created)
             session = created["id"]
             self.assertEqual(request("view", other, id=session)[0], 404)
@@ -191,7 +191,13 @@ class PlatformPostgresTests(unittest.TestCase):
             self.assertEqual(request("explore", owner, id=session, command={
                 "action": "review_decision", "decision": "accepted",
             })[1]["handoff"]["decision"], "accepted")
-            status, view, _ = request("explore", owner, id=session, command={
+            self.assertEqual(draft["status"], "awaiting_confirmation")
+            status, quick, _ = request(
+                "create_session", owner, project_id=project, rd_email="rd@test.invalid",
+                title="Follow-up", mode="quick",
+            )
+            self.assertEqual(status, 200, quick)
+            status, view, _ = request("explore", owner, id=quick["id"], command={
                 "action": "message", "text": "One more detail",
             })
             self.assertEqual(status, 200, view)
@@ -207,6 +213,21 @@ class PlatformPostgresTests(unittest.TestCase):
                 self.assertIn('okf_version: "0.3"', archive.read("index.md").decode())
                 self.assertIn("Daily counts", archive.read("discovery.md").decode())
                 self.assertIn("記錄時間", archive.read(days[1]["date"] + ".md").decode())
+        finally:
+            stop(server, thread)
+
+
+        server, thread = start(model=None, setup_token="setup-only")
+        try:
+            fields = {"endpoint": "https://model.example.invalid/v1/chat/completions",
+                      "model": "test-model", "api_key": "test-key"}
+            self.assertEqual(request(None, path="/api/setup", setup_token="wrong", **fields)[0], 403)
+            self.assertEqual(request(None, path="/api/setup", setup_token="setup-only", **fields)[:2],
+                             (200, {"ok": True}))
+            self.assertEqual(request(None, path="/api/setup", setup_token="setup-only", **fields)[0], 403)
+            with connect() as db:
+                saved = db.execute("SELECT settings FROM platform_model_settings").fetchone()
+                self.assertEqual(saved["settings"], fields)
         finally:
             stop(server, thread)
 

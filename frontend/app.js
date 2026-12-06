@@ -279,7 +279,12 @@ get("entry-form").addEventListener("submit", async (event) => {
   button.disabled = true;
   showError("");
   try {
-    await render(await request("/api/session", { code: get("code").value }));
+    const { endpoint, model, api_key } = Object.fromEntries(new FormData(event.currentTarget));
+    await render(await request("/api/session", {
+      code: get("code").value, mode: get("mode").value,
+      model_settings: get("model-settings").disabled ? undefined : { endpoint, model, api_key },
+    }));
+    event.currentTarget.querySelector('[name="api_key"]').value = "";
     get("code").value = "";
     get("message").focus();
   } catch (error) {
@@ -333,6 +338,8 @@ request("/api/session").then(async (snapshot) => {
   if ("requires_code" in snapshot) {
     get("entry").hidden = false;
     get("code-label").hidden = !snapshot.requires_code;
+    get("model-settings").hidden = !snapshot.needs_model;
+    get("model-settings").disabled = !snapshot.needs_model;
   } else {
     await render(snapshot);
   }

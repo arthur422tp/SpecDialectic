@@ -118,6 +118,10 @@ function render(home) {
         const options = element("select");
         for (const peer of peers) { const option = element("option", peer.email); option.value = peer.email; options.append(option); }
         labelled(form, "rd_email", "指定 RD", options);
+        const modes = element("select");
+        modes.add(new Option("快速探索｜邊聊邊更新草稿", "quick"));
+        modes.add(new Option("獨立審查｜多一步檢查待確認事項", "review"));
+        labelled(form, "mode", "探索方式", modes);
         form.append(element("button", "開始對話"));
         card.append(details);
       }
@@ -168,3 +172,34 @@ get("wiki-download").addEventListener("click", async () => {
   } catch (failure) { error(failure.message); }
 });
 api("home").then(render).catch(() => { get("login").hidden = false; });
+
+
+async function showModelSetup() {
+  const response = await fetch("/api/setup");
+  if (!response.ok) return;
+  const status = await response.json();
+  get("setup").hidden = !status.setup_available;
+}
+
+get("setup-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector("button");
+  submit.disabled = true;
+  error("");
+  try {
+    const response = await fetch("/api/setup", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.fromEntries(new FormData(form))),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    form.reset();
+    get("setup").hidden = true;
+  } catch (failure) {
+    error(failure.message);
+  } finally {
+    submit.disabled = false;
+  }
+});
+showModelSetup().catch(() => {});

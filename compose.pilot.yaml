@@ -1,0 +1,17 @@
+services:
+  pilot:
+    build: .
+    command:
+      - /app/.venv/bin/python
+      - -m
+      - discovery.web
+      - --bind
+      - 0.0.0.0
+      - --port
+      - '${PILOT_PORT:-8765}'
+      - --trace-dir
+      - /tmp/discovery-traces
+    ports:
+      - "127.0.0.1:${PILOT_PORT:-8765}:${PILOT_PORT:-8765}"
+    healthcheck:
+      disable: true

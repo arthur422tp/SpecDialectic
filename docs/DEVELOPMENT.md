@@ -87,9 +87,7 @@ draft, pass the latest recommendation to `discovery.confirm`.
 PYTHONPATH=src uv run --env-file .env python main.py
 ```
 
-Type your requirement or a follow-up at the prompt. B+R is the default. Pass
-`--arm b` for direct proposals or `--arm a` for the conversation-only
-baseline. Export in A saves the visible conversation as Markdown.
+The interactive terminal asks for missing model settings and lets you choose Quick discovery or Independent review. Scripted runs can use `--arm b`, `--arm br`, or `--arm a` (conversation-only baseline). Export in A saves the visible conversation as Markdown.
 
 | Command | Action |
 | --- | --- |
@@ -202,13 +200,18 @@ The browser HTML, CSS and JavaScript live in the root `frontend/` directory.
 PYTHONPATH=src uv run --locked --env-file .env python -m discovery.web
 ```
 
-Open [the local pilot](http://127.0.0.1:8765). Both web interfaces use B by
-default. Set `DISCOVERY_WEB_STRATEGY=br` to enable the independent Reviewer,
-confirmation recommendations, and optional public lookup. Each browser can
+Open [the local pilot](http://127.0.0.1:8765). Choose Quick discovery or Independent review before starting a conversation. Set the model in the local browser if it was not configured in the environment. Each browser can
 start a discussion, view the committed draft, pause or resume, and download Markdown. A refresh in the same browser restores the
 session while the server is running. Download the draft before restarting
 the server. JSONL traces are written under `discovery-traces/` with the
 discussion text and turn details.
+
+Docker runs in its own network namespace. Use a model URL reachable from
+inside the container. On Docker Desktop, use `host.docker.internal` for a
+model running on the host. The local Docker pilot publishes only port 8765
+on the host loopback address. If port 8765 is already in use, run
+`PILOT_PORT=18765 docker compose -f compose.pilot.yaml up --build` and open
+`http://127.0.0.1:18765`.
 
 For invited remote participants, place the loopback server behind an HTTPS
 reverse proxy. Set `DISCOVERY_PILOT_CODE` to an unguessable access code and
@@ -223,7 +226,7 @@ continue.
 
 ### Optional public lookup
 
-With `DISCOVERY_WEB_STRATEGY=br`, configure
+For the Independent review mode, configure
 `DISCOVERY_SEARCH_QUERY` with a public search topic of up to 500 characters.
 The two web interfaces load a search adapter when its credentials are available. With an official OpenAI Discovery endpoint, it defaults to the
 Responses API using the configured Discovery model and key. Set
@@ -264,8 +267,15 @@ submitted RD notes and replies.
 
 ## Multi-project platform via Docker Compose
 
-Set a unique `POSTGRES_PASSWORD` and the Discovery model configuration in
-`.env`, then start the database, migration job and app.
+Copy `.env.template` to `.env` and set a unique `POSTGRES_PASSWORD`. Start
+the database, migration job and app, then open the dashboard at port 8766.
+If no model was supplied via environment variables, run
+`docker compose logs app` to find the one-time setup code. Enter it in the
+dashboard along with the model settings. The server stores the shared API
+key in PostgreSQL, so restrict access to the database and its backups.
+Environment settings override the saved configuration when provided.
+
+Start Compose with the first command below. The remaining commands create the workspace and two accounts.
 
 ```sh
 docker compose up -d --build

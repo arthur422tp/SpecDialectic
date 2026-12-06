@@ -6,6 +6,7 @@ import os
 import sys
 from dataclasses import asdict
 from datetime import datetime, timezone
+from getpass import getpass
 from pathlib import Path
 from time import monotonic
 from typing import TextIO
@@ -19,7 +20,6 @@ from .export import render_draft, render_transcript
 from .graph import DiscoveryGraph
 from .llm import ChatCompletionsModel, build_model_a, build_model_b, build_model_br
 from .state import Snapshot, TurnOutcome
-
 
 COMMANDS = "/pause  /stop  /resume  /confirm  /export [path.md]  /quit"
 ARM_BUILDERS = {"a": build_model_a, "b": build_model_b, "br": build_model_br}
@@ -158,21 +158,34 @@ def run_session(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--arm", choices=ARM_BUILDERS, default="br")
+    parser.add_argument("--arm", choices=ARM_BUILDERS, help="Override the exploration mode for scripted runs")
     parser.add_argument("--trace", type=Path, help="Path for a new local JSONL trace")
     args = parser.parse_args()
 
     session_id = uuid4().hex
     trace_path = args.trace or Path("discovery-traces") / f"{session_id}.jsonl"
     try:
-        endpoint = os.environ["DISCOVERY_MODEL_ENDPOINT"]
-        model_name = os.environ["DISCOVERY_MODEL_NAME"]
+        endpoint = os.getenv("DISCOVERY_MODEL_ENDPOINT")
+        model_name = os.getenv("DISCOVERY_MODEL_NAME")
+        api_key = os.getenv("DISCOVERY_MODEL_API_KEY")
+        if sys.stdin.isatty() and not (endpoint and model_name):
+            endpoint = endpoint or input("Chat Completions API URL: ").strip()
+            model_name = model_name or input("Model name: ").strip()
+            api_key = api_key or getpass("API key (Enter if not required): ")
+        if not endpoint or not model_name:
+            raise ValueError("Set the model endpoint and name for non-interactive runs.")
+        if args.arm is None and sys.stdin.isatty():
+            choice = input("1. Quick discovery  2. Independent review [1]: ").strip()
+            if choice not in ("", "1", "2"):
+                parser.error("Choose 1 or 2.")
+            args.arm = "br" if choice == "2" else "b"
+        args.arm = args.arm or "br"
         timeout = float(os.getenv("DISCOVERY_MODEL_TIMEOUT_SECONDS") or "20")
         model = ChatCompletionsModel(
-            endpoint, model_name, api_key=os.getenv("DISCOVERY_MODEL_API_KEY") or None,
+            endpoint, model_name, api_key=api_key or None,
             timeout=timeout,
         )
-    except (KeyError, ValueError) as error:
+    except (EOFError, KeyError, ValueError) as error:
         parser.error(f"Check .env model configuration ({error}).")
 
     builder = ARM_BUILDERS[args.arm]

@@ -19,6 +19,18 @@
       <p class="muted">測試會將對話送往模型服務，並保存在測試主機。請只使用已獲授權分享的內容。</p>
       <form id="entry-form">
         <label id="code-label" hidden>測試代碼 <input id="code" type="password" autocomplete="off"></label>
+        <fieldset id="model-settings" hidden disabled>
+          <legend>模型 API 設定</legend>
+          <label>完整 Chat Completions 網址 <input name="endpoint" type="url" required placeholder="https://api.example.com/v1/chat/completions"></label>
+          <label>模型名稱 <input name="model" required></label>
+          <label>API 金鑰（依模型服務需求） <input name="api_key" type="password" autocomplete="off"></label>
+        </fieldset>
+        <label>探索方式
+          <select id="mode">
+            <option value="quick">快速探索｜邊聊邊更新草稿</option>
+            <option value="review">獨立審查｜多一步檢查待確認事項</option>
+          </select>
+        </label>
         <button class="primary">開始測試</button>
       </form>
     </section>

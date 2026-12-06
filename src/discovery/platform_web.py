@@ -1,5 +1,6 @@
 """Authenticated, PostgreSQL-backed multi-project discovery platform."""
 
+import hmac
 import io
 import json
 import logging
@@ -19,7 +20,8 @@ from pydantic import TypeAdapter
 
 from .errors import UserInputError
 from .export import render_draft
-from .llm import ChatCompletionsModel, build_web_graph
+from .llm import build_web_graph
+from .model_setup import environment_model, make_model, model_settings, session_strategy
 from .platform_db import (
     connect,
     password_hash,
@@ -46,7 +48,7 @@ def restore_state(row):
 
 
 class PlatformServer(BoundedHTTPServer):
-    def __init__(self, address, *, origin, model, lookup=None, strategy="b", trusted_proxy=None):
+    def __init__(self, address, *, origin, model, lookup=None, strategy="b", trusted_proxy=None, setup_token=None):
         if strategy not in ("b", "br"):
             raise ValueError("DISCOVERY_WEB_STRATEGY must be b or br")
         self.strategy = strategy
@@ -56,8 +58,15 @@ class PlatformServer(BoundedHTTPServer):
         self.origin = origin
         self.model = model
         self.lookup = lookup
-        self.rd_graph = build_rd_reply_graph(model.complete)
+        self.setup_token = setup_token
+        self.rd_graph = build_rd_reply_graph(self.complete)
         super().__init__(address, PlatformHandler)
+
+
+    def complete(self, *args):
+        if self.model is None:
+            raise UserInputError("請先完成模型設定。")
+        return self.model.complete(*args)
 
 
 class HealthHandler(PilotHandler):
@@ -101,6 +110,10 @@ class PlatformHandler(HealthHandler):
             "/rd": ("rd.html", "text/html"), "/rd.js": ("rd.js", "text/javascript"),
             "/style.css": ("style.css", "text/css"),
         }
+        if path == "/api/setup":
+            self.send_json(200, {"needs_model": self.server.model is None,
+                                 "setup_available": self.server.setup_token is not None})
+            return
         if path != "/api/platform":
             if path not in pages:
                 self.send_json(404, {"error": "找不到頁面。"})
@@ -114,7 +127,7 @@ class PlatformHandler(HealthHandler):
         if self.headers.get("Origin") != self.server.origin:
             self.send_json(403, {"error": "請使用平台提供的網址。"})
             return
-        if self.path != "/api/platform":
+        if self.path not in ("/api/platform", "/api/setup"):
             self.send_json(404, {"error": "找不到操作。"})
             return
         try:
@@ -127,7 +140,38 @@ class PlatformHandler(HealthHandler):
         except (ValueError, RecursionError):
             self.send_json(400, {"error": "請確認格式。"})
             return
+        if self.path == "/api/setup":
+            self.setup_model(data)
+            return
         self.dispatch(data.get("action"), data)
+
+    def setup_model(self, data):
+        token = data.get("setup_token")
+        expected = self.server.setup_token
+        if not expected or not isinstance(token, str) or not hmac.compare_digest(token.encode(), expected.encode()):
+            self.send_json(403, {"error": "設定代碼無效。"})
+            return
+        try:
+            settings = model_settings(data)
+            model = make_model(settings)
+            with connect() as db:
+                saved = db.execute(
+                    """INSERT INTO platform_model_settings (settings) VALUES (%s)
+                       ON CONFLICT (singleton) DO NOTHING RETURNING singleton""", (Jsonb(settings),),
+                ).fetchone()
+        except UserInputError as error:
+            self.send_json(400, {"error": str(error)})
+            return
+        except psycopg.Error:
+            self.send_json(503, {"error": "暫時無法儲存設定，請稍後再試。"})
+            return
+        if saved is None:
+            self.send_json(409, {"error": "模型已設定，請重新整理頁面。"})
+            return
+        self.server.model = model
+        self.server.setup_token = None
+        self.send_json(200, {"ok": True})
+
 
     def login_token(self):
         try:
@@ -282,13 +326,13 @@ class PlatformHandler(HealthHandler):
         project = UUID(str(data.get("project_id")))
         session_id = uuid4()
         inserted = db.execute(
-            """INSERT INTO discovery_sessions (id, project_id, requester_id, rd_id, title)
-               SELECT %s, m.project_id, %s, m.account_id, %s
+            """INSERT INTO discovery_sessions (id, project_id, requester_id, rd_id, title, strategy)
+               SELECT %s, m.project_id, %s, m.account_id, %s, %s
                FROM project_members m JOIN accounts a ON a.id = m.account_id
                WHERE m.project_id = %s AND a.email = %s AND m.account_id <> %s AND EXISTS (
                  SELECT 1 FROM project_members own WHERE own.project_id = m.project_id AND own.account_id = %s
                ) RETURNING id""",
-            (session_id, user, review_text(data.get("title")), project,
+            (session_id, user, review_text(data.get("title")), session_strategy(data, self.server.strategy), project,
              review_text(data.get("rd_email")).lower(), user, user),
         ).fetchone()
         if not inserted:
@@ -434,14 +478,15 @@ class PlatformHandler(HealthHandler):
             return 200, review.view(), {}
         if action not in ("view", "explore", "handoff"):
             return 403, {"error": "需求方只能操作探索與交接。"}, {}
+        strategy = row["strategy"] or self.server.strategy
         graph = build_web_graph(
-            self.server.strategy, self.server.model.complete, lookup=self.server.lookup,
+            strategy, self.server.complete, lookup=self.server.lookup,
             retrieve=lambda text: self.retrieve_knowledge(db, row, text),
         )
-        pilot = PilotSession(graph, io.StringIO(), strategy=self.server.strategy)
+        pilot = PilotSession(graph, io.StringIO(), strategy=strategy)
         pilot.id = str(session_id)
         graph.restore_session(pilot.id, restore_state(row))
-        pilot.lookup_offer = row["lookup_offer"] if self.server.strategy == "br" else None
+        pilot.lookup_offer = row["lookup_offer"] if strategy == "br" else None
         if handoff:
             pilot.handoff = self.materialize_handoff(handoff)
         if action == "handoff" and not handoff:
@@ -493,24 +538,28 @@ class PlatformHandler(HealthHandler):
 def main():
     origin = os.environ.get("PLATFORM_ORIGIN", "http://127.0.0.1:8766")
     strategy = os.getenv("DISCOVERY_WEB_STRATEGY", "b")
-    lookup = startup_lookup(os.environ, strategy)
+    lookup = startup_lookup(os.environ, "br")
     trusted_proxy = os.getenv("PLATFORM_TRUSTED_PROXY")
     if origin.startswith("https://") and not trusted_proxy:
         logging.warning(
             "HTTPS platform has no PLATFORM_TRUSTED_PROXY. Configure the proxy peer IP "
             "to use forwarded client addresses for login rate limits."
         )
-    model = ChatCompletionsModel(
-        os.environ["DISCOVERY_MODEL_ENDPOINT"], os.environ["DISCOVERY_MODEL_NAME"],
-        api_key=os.getenv("DISCOVERY_MODEL_API_KEY") or None,
-        timeout=float(os.getenv("DISCOVERY_MODEL_TIMEOUT_SECONDS") or "20"), max_completion_tokens=8192,
-    )
+    model = environment_model()
+    if model is None:
+        with connect() as db:
+            record = db.execute("SELECT settings FROM platform_model_settings").fetchone()
+        if record is not None:
+            model = make_model(record["settings"])
+    setup_token = secrets.token_urlsafe(24) if model is None else None
     address = (os.getenv("PLATFORM_BIND", "127.0.0.1"), int(os.getenv("PLATFORM_PORT", "8766")))
     with PlatformServer(
         address, origin=origin, model=model, lookup=lookup,
-        strategy=strategy, trusted_proxy=trusted_proxy,
+        strategy=strategy, trusted_proxy=trusted_proxy, setup_token=setup_token,
     ) as server, platform_health_server(int(os.getenv("PLATFORM_HEALTH_PORT", "8767"))):
         print(f"Platform available at {origin}", flush=True)
+        if setup_token:
+            print(f"One-time browser model setup code: {setup_token}", flush=True)
         server.serve_forever()
 
 
