@@ -12,7 +12,6 @@ from uuid import uuid4
 import psycopg
 from psycopg.rows import dict_row
 
-
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
 
 
@@ -61,8 +60,12 @@ def reserve_login_attempt(db, ip, email):
             (bucket, limit),
         ).fetchone() is not None
 
-    admitted = reserve(f"ip:{ip}", 30) and reserve(f"pair:{ip}:{token_digest(email)}", 5)
-    db.commit()
+    account = token_digest(email)
+    admitted = reserve(f"pair:{ip}:{account}", 5) and reserve(f"account:{account}", 20)
+    if admitted:
+        db.commit()
+    else:
+        db.rollback()
     db.execute(
         """DELETE FROM login_limits WHERE bucket IN (
                SELECT bucket FROM login_limits WHERE expires_at <= now()

@@ -310,6 +310,15 @@ host. Point it at `http://127.0.0.1:8766` and preserve the browser's
 enables Secure login cookies. This Caddy example forwards to the local port.
 
 ```caddyfile
+{
+    servers {
+        timeouts {
+            read_header 5s
+            read_body 10s
+        }
+    }
+}
+
 discovery.example.com {
     reverse_proxy 127.0.0.1:8766 {
         header_up X-Real-IP {remote_host}
@@ -321,12 +330,19 @@ Set `PLATFORM_TRUSTED_PROXY` to the exact proxy peer IP as seen by the app
 inside the container, which may be the Docker gateway address. The app only
 honors `X-Real-IP` from that peer. Configure the proxy to overwrite the
 header and ensure untrusted clients cannot reach the backend listener directly.
-Without a trusted peer setting, login attempts are counted against the TCP
-peer address.
+An HTTPS deployment without this setting logs a startup warning and uses
+the TCP peer address for rate limits.
 
-Login permits five attempts per normalized email and source IP and 30 per
-source IP in a five-minute window. Excess attempts receive HTTP 429. A
-platform process admits at most 16 concurrent HTTP requests and eight
-exploration or RD rewrite requests. A concurrent write to a busy session
-receives HTTP 409. `GET /healthz` lets the container check app and database
-readiness.
+Login permits five attempts per normalized email and source IP and 20 per
+email across all IPs in a five-minute window. Excess attempts receive HTTP
+429. Accounts behind a shared IP have independent quotas. Each platform
+process runs at most two password checks, 16 public HTTP requests, and eight
+exploration or RD rewrite requests at a time. A concurrent write to a busy
+session receives HTTP 409.
+
+The container checks app and database readiness at
+`http://127.0.0.1:8767/healthz` inside the container on a separate listener.
+Use `PLATFORM_HEALTH_PORT` to override its port. Keep it unpublished.
+The public listener's `/healthz` can return HTTP 503 when its workers are
+occupied. The proxy's header and body read deadlines limit how long slow
+clients occupy public capacity.

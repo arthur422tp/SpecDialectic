@@ -13,15 +13,14 @@ from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from .errors import UserInputError
 from .domain import RequirementItem
+from .errors import UserInputError
 from .export import render_draft
 from .llm import ChatCompletionsModel, build_web_graph
-from .public_lookup import configured_lookup
+from .public_lookup import startup_lookup
 from .rd_review import Handoff, build_rd_reply_graph, review_text
-from .transport import turn_deadline
 from .runner import private_file, record, turn_fields
-
+from .transport import turn_deadline
 
 ASSETS = Path(__file__).resolve().parents[2] / "frontend"
 MAX_BODY_BYTES = 24_000
@@ -318,8 +317,10 @@ class PilotHandler(BaseHTTPRequestHandler):
                     self.create_handoff(session, data.get("revision"))
                 else:
                     self.send_json(200, session.apply(data))
-        except ValueError as error:
+        except UserInputError as error:
             self.send_json(400, {"error": str(error)})
+        except (ValueError, TypeError, KeyError):
+            self.send_json(400, {"error": "資料格式有誤。"})
 
 
     def create_handoff(self, session, expected_revision):
@@ -362,8 +363,11 @@ class PilotHandler(BaseHTTPRequestHandler):
                            notes=handoff.notes, reply=handoff.reply)
                 elif action != "view":
                     raise UserInputError("無法辨識這個操作。")
-            except (ValueError, TypeError, KeyError, OSError) as error:
-                message = "目前無法整理回覆。你仍可手動編輯並送出。" if action == "rewrite" else str(error)
+            except UserInputError as error:
+                self.send_json(400, {"error": str(error)})
+                return
+            except (ValueError, TypeError, KeyError, OSError):
+                message = "目前無法整理回覆。你仍可手動編輯並送出。" if action == "rewrite" else "資料格式有誤。"
                 self.send_json(400, {"error": message})
                 return
             self.send_json(200, handoff.view())
@@ -377,12 +381,8 @@ def main():
     parser.add_argument("--market-lookup", action="store_true",
                         help=argparse.SUPPRESS)
     args = parser.parse_args()
-    try:
-        lookup = configured_lookup(os.environ)
-    except ValueError as error:
-        if args.market_lookup or os.getenv("DISCOVERY_SEARCH_MODE"):
-            parser.error(str(error))
-        lookup = None
+    strategy = os.getenv("DISCOVERY_WEB_STRATEGY", "b")
+    lookup = startup_lookup(os.environ, strategy, requested=args.market_lookup)
     origin = args.origin or f"http://127.0.0.1:{args.port}"
     access_code = os.getenv("DISCOVERY_PILOT_CODE")
     url = urlsplit(origin)
@@ -401,7 +401,7 @@ def main():
         args.trace_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         with PilotServer(("127.0.0.1", args.port), model=model, trace_dir=args.trace_dir,
                          origin=origin, access_code=access_code, lookup=lookup,
-                         strategy=os.getenv("DISCOVERY_WEB_STRATEGY", "b")) as server:
+                         strategy=strategy) as server:
             print(f"Pilot available at {origin}", flush=True)
             server.serve_forever()
     except (KeyError, OSError, ValueError) as error:

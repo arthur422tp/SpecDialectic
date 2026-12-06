@@ -2,13 +2,13 @@
 
 import http.client
 import json
+import logging
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from urllib.parse import urlencode, urlsplit
 
 from .transport import upstream_connection
-
 
 MAX_SOURCES = 3
 SEARCH_PROMPT = (
@@ -174,3 +174,19 @@ def configured_lookup(env: Mapping[str, str]) -> Callable[[], tuple[PublicSource
     lookup = partial(search, endpoint, key, model, topic, **options)
     lookup.topic = topic
     return lookup
+
+
+def startup_lookup(env: Mapping[str, str], strategy: str, *, requested: bool = False):
+    search_configured = requested or any(
+        value and (key.startswith("DISCOVERY_SEARCH_") or key in ("BRAVE_SEARCH_API_KEY", "GEMINI_API_KEY"))
+        for key, value in env.items()
+    )
+    if strategy != "br":
+        if search_configured:
+            logging.warning("Public lookup disabled. Set DISCOVERY_WEB_STRATEGY=br to enable it.")
+        return None
+    try:
+        return configured_lookup(env)
+    except ValueError as error:
+        logging.warning("Public lookup disabled. %s", error)
+        return None

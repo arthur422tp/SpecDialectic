@@ -4,7 +4,9 @@ import io
 import json
 import os
 import unittest
+from contextlib import ExitStack
 from http.client import HTTPConnection
+from socket import create_connection
 from threading import Thread
 from unittest.mock import patch
 from uuid import uuid4
@@ -13,8 +15,15 @@ from zipfile import ZipFile
 import psycopg
 from psycopg import sql
 
-from discovery.platform_db import connect, create_workspace, migrate, provision_account, set_workspace_admin
-from discovery.platform_web import PlatformServer
+from discovery.platform_db import (
+    connect,
+    create_workspace,
+    migrate,
+    provision_account,
+    reserve_login_attempt,
+    set_workspace_admin,
+)
+from discovery.platform_web import PlatformServer, platform_health_server
 
 
 @unittest.skipUnless(os.getenv("TEST_PLATFORM_POSTGRES"), "requires Compose PostgreSQL")
@@ -113,6 +122,31 @@ class PlatformPostgresTests(unittest.TestCase):
             for _ in range(5):
                 self.assertEqual(request("login", email="unknown@test.invalid", password="wrong")[0], 401)
             self.assertEqual(request("login", email=" Unknown@test.invalid ", password="wrong")[0], 429)
+            # Other accounts behind the same NAT retain their own login budget.
+            for index in range(30):
+                self.assertEqual(request("login", email=f"unknown-{index}@test.invalid", password="wrong")[0], 401)
+            login("owner@test.invalid")
+
+            # Rotate the source address while targeting one account.
+            with connect() as db:
+                for index in range(20):
+                    self.assertTrue(reserve_login_attempt(db, f"192.0.2.{index + 1}", "target@test.invalid"))
+                self.assertFalse(reserve_login_attempt(db, "192.0.2.21", "target@test.invalid"))
+                self.assertTrue(reserve_login_attempt(db, "192.0.2.21", "another@test.invalid"))
+
+            with platform_health_server(0) as health, ExitStack() as sockets:
+                for _ in range(16):
+                    sockets.enter_context(create_connection(("127.0.0.1", server.server_port), timeout=2))
+                excess = sockets.enter_context(create_connection(("127.0.0.1", server.server_port), timeout=2))
+                probe = HTTPConnection("127.0.0.1", health.server_port, timeout=2)
+                try:
+                    with excess.makefile("rb") as response:
+                        self.assertEqual(response.readline(), b"HTTP/1.0 503 Service Unavailable\r\n")
+                    probe.request("GET", "/healthz")
+                    self.assertEqual(probe.getresponse().status, 200)
+                finally:
+                    probe.close()
+
             workspace = request("home", owner)[1]["workspaces"][0]["id"]
             status, dashboard, _ = request("create_project", owner, workspace_id=workspace,
                                            name="First Project", rd_email="rd@test.invalid")

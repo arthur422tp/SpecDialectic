@@ -2,13 +2,15 @@
 
 import io
 import json
+import logging
 import os
 import re
 import secrets
-from ipaddress import ip_address
+from contextlib import contextmanager
 from dataclasses import replace
 from http.cookies import CookieError, SimpleCookie
-from threading import BoundedSemaphore
+from ipaddress import ip_address
+from threading import BoundedSemaphore, Thread
 from uuid import UUID, uuid4
 
 import psycopg
@@ -18,14 +20,19 @@ from pydantic import TypeAdapter
 from .errors import UserInputError
 from .export import render_draft
 from .llm import ChatCompletionsModel, build_web_graph
-from .platform_db import connect, password_hash, reserve_login_attempt, token_digest, verify_password
-from .public_lookup import configured_lookup
+from .platform_db import (
+    connect,
+    password_hash,
+    reserve_login_attempt,
+    token_digest,
+    verify_password,
+)
+from .public_lookup import startup_lookup
 from .rd_review import Handoff, build_rd_reply_graph, review_text
 from .state import Session
 from .transport import turn_deadline
 from .web import ASSETS, MAX_BODY_BYTES, BoundedHTTPServer, PilotHandler, PilotSession
 from .wiki import daily_wiki, okf_bundle, session_wiki
-
 
 SESSION = TypeAdapter(Session)
 SESSION_VERSION = 1
@@ -33,7 +40,7 @@ DUMMY_PASSWORD_HASH = password_hash(secrets.token_hex(32))
 
 
 def restore_state(row):
-    if row["state_version"] != 1:
+    if row["state_version"] != SESSION_VERSION:
         raise ValueError("Unsupported persisted session version")
     return SESSION.validate_python(row["state"]) if row["state"] is not None else Session()
 
@@ -53,17 +60,40 @@ class PlatformServer(BoundedHTTPServer):
         super().__init__(address, PlatformHandler)
 
 
-class PlatformHandler(PilotHandler):
+class HealthHandler(PilotHandler):
+    def do_GET(self):
+        if self.path.split("?", 1)[0] != "/healthz":
+            self.send_json(404, {"error": "找不到頁面。"})
+            return
+        try:
+            with connect() as db:
+                db.execute("SELECT 1 FROM login_limits LIMIT 0")
+        except psycopg.Error:
+            self.send_json(503, {"ok": False})
+        else:
+            self.send_json(200, {"ok": True})
+
+    def do_POST(self):
+        self.send_json(404, {"error": "找不到操作。"})
+
+
+@contextmanager
+def platform_health_server(port):
+    with BoundedHTTPServer(("127.0.0.1", port), HealthHandler, workers=2) as server:
+        worker = Thread(target=server.serve_forever, name="platform-health")
+        worker.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+class PlatformHandler(HealthHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path == "/healthz":
-            try:
-                with connect() as db:
-                    db.execute("SELECT 1 FROM login_limits LIMIT 0")
-            except psycopg.Error:
-                self.send_json(503, {"ok": False})
-            else:
-                self.send_json(200, {"ok": True})
+            super().do_GET()
             return
         pages = {
             "/": ("platform.html", "text/html"), "/platform.js": ("platform.js", "text/javascript"),
@@ -462,10 +492,14 @@ class PlatformHandler(PilotHandler):
 
 def main():
     origin = os.environ.get("PLATFORM_ORIGIN", "http://127.0.0.1:8766")
-    try:
-        lookup = configured_lookup(os.environ)
-    except ValueError:
-        lookup = None
+    strategy = os.getenv("DISCOVERY_WEB_STRATEGY", "b")
+    lookup = startup_lookup(os.environ, strategy)
+    trusted_proxy = os.getenv("PLATFORM_TRUSTED_PROXY")
+    if origin.startswith("https://") and not trusted_proxy:
+        logging.warning(
+            "HTTPS platform has no PLATFORM_TRUSTED_PROXY. Configure the proxy peer IP "
+            "to use forwarded client addresses for login rate limits."
+        )
     model = ChatCompletionsModel(
         os.environ["DISCOVERY_MODEL_ENDPOINT"], os.environ["DISCOVERY_MODEL_NAME"],
         api_key=os.getenv("DISCOVERY_MODEL_API_KEY") or None,
@@ -474,9 +508,8 @@ def main():
     address = (os.getenv("PLATFORM_BIND", "127.0.0.1"), int(os.getenv("PLATFORM_PORT", "8766")))
     with PlatformServer(
         address, origin=origin, model=model, lookup=lookup,
-        strategy=os.getenv("DISCOVERY_WEB_STRATEGY", "b"),
-        trusted_proxy=os.getenv("PLATFORM_TRUSTED_PROXY"),
-    ) as server:
+        strategy=strategy, trusted_proxy=trusted_proxy,
+    ) as server, platform_health_server(int(os.getenv("PLATFORM_HEALTH_PORT", "8767"))):
         print(f"Platform available at {origin}", flush=True)
         server.serve_forever()
 
