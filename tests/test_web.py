@@ -9,6 +9,54 @@ from discovery.web import PilotSession
 
 
 class PilotSessionTests(unittest.TestCase):
+    def test_transient_model_failure_keeps_exploration_open(self):
+        def timeout(*_):
+            raise TimeoutError()
+
+        for strategy in ("b", "br"):
+            with self.subTest(strategy=strategy):
+                session = PilotSession(ARM_BUILDERS[strategy](timeout), io.StringIO())
+                view = session.apply({"action": "message", "text": "Show daily counts."})
+                self.assertEqual(view["status"], "exploring")
+                self.assertEqual(view["messages"][0]["text"], "Show daily counts.")
+
+    def test_inflight_upstream_request_observes_web_turn_deadline(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Event, Thread
+        from time import monotonic
+        from unittest.mock import patch
+
+        from discovery.llm import ChatCompletionsModel
+
+        release = Event()
+
+        class StalledModel(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "1")
+                self.end_headers()
+                release.wait(3)
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), StalledModel) as server:
+            worker = Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                client = ChatCompletionsModel(
+                    f"http://127.0.0.1:{server.server_port}", "test", timeout=3,
+                )
+                session = PilotSession(ARM_BUILDERS["b"](client.complete), io.StringIO())
+                started = monotonic()
+                with patch.dict("os.environ", DISCOVERY_TURN_TIMEOUT_SECONDS="0.25"):
+                    view = session.apply({"action": "message", "text": "Show daily counts."})
+                self.assertLess(monotonic() - started, 2)
+                self.assertEqual(view["status"], "exploring")
+                self.assertEqual(session.graph.export_session(session.id).latest_outcome.error,
+                                 "propose: TimeoutError")
+            finally:
+                release.set()
+                server.shutdown()
+                worker.join()
+
     def test_draft_preview_contains_only_committed_items(self):
         graph = Mock()
         graph.export_snapshot.return_value = Snapshot()
@@ -71,7 +119,7 @@ class PilotHTTPTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             origin = "https://pilot.example.test"
             server = PilotServer(("127.0.0.1", 0), model=Model(),
-                                 trace_dir=Path(directory), origin=origin, access_code="code")
+                                 trace_dir=Path(directory), origin=origin, access_code="code", strategy="br")
             worker = Thread(target=server.serve_forever)
             worker.start()
             connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)

@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
 
+from .errors import UserInputError
 from .domain import RequirementItem
 from .llm import ModelResponse
 
@@ -39,7 +40,7 @@ def build_rd_reply_graph(complete):
 
 def review_text(value):
     if not isinstance(value, str) or not value.strip() or len(value) > 3000:
-        raise ValueError("請輸入 1–3000 字。")
+        raise UserInputError("請輸入 1–3000 字。")
     return value.strip()
 
 
@@ -72,12 +73,12 @@ class Handoff:
 
     def submit(self, notes, reply):
         if self.reply is not None:
-            raise ValueError("這份草稿已有一筆 RD 回覆。")
+            raise UserInputError("這份草稿已有一筆 RD 回覆。")
         original = review_text(notes)
         self.reply = review_text(reply)
         self.notes = original
 
     def decide(self, decision):
         if self.reply is None or self.decision is not None or decision not in ("accepted", "returned"):
-            raise ValueError("目前無法採納或退回這筆回覆。")
+            raise UserInputError("目前無法採納或退回這筆回覆。")
         self.decision = decision

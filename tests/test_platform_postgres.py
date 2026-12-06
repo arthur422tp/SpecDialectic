@@ -13,7 +13,7 @@ from zipfile import ZipFile
 import psycopg
 from psycopg import sql
 
-from discovery.platform_db import connect, migrate, provision_account
+from discovery.platform_db import connect, create_workspace, migrate, provision_account, set_workspace_admin
 from discovery.platform_web import PlatformServer
 
 
@@ -33,9 +33,16 @@ class PlatformPostgresTests(unittest.TestCase):
         migrate()
         migrate()
         password = "test-only-password"
+        create_workspace("Workspace")
+        create_workspace("Second")
+        with self.assertRaises(ValueError):
+            provision_account("owner@test.invalid", password, "Typo")
         provision_account("owner@test.invalid", password, "Workspace")
         provision_account("rd@test.invalid", password, "Workspace")
         provision_account("other@test.invalid", password, "Workspace")
+
+        provision_account("rd@test.invalid", None, "Second")
+        set_workspace_admin("rd@test.invalid", "Second")
 
         class Model:
             def complete(self, prompt, raw):
@@ -52,6 +59,8 @@ class PlatformPostgresTests(unittest.TestCase):
                         raise AssertionError("Scoped knowledge was not retrieved")
                 if "Rewrite the RD notes" in prompt:
                     return '{"reply":"RD 確認已收到。"}'
+                if "Use a target only when grounded" in prompt:
+                    return '{"patch":{"operations":[]},"action":{"mode":"defer","reply":"已記錄。"}}'
                 if "Independently evaluate" in prompt:
                     return '{"verdict":"converged","rationale":"Ready.","findings":[]}'
                 if "Follow the review" in prompt:
@@ -64,8 +73,8 @@ class PlatformPostgresTests(unittest.TestCase):
 
         origin = "http://127.0.0.1:8766"
 
-        def start():
-            server = PlatformServer(("127.0.0.1", 0), origin=origin, model=Model())
+        def start(**options):
+            server = PlatformServer(("127.0.0.1", 0), origin=origin, model=Model(), **options)
             worker = Thread(target=server.serve_forever)
             worker.start()
             return server, worker
@@ -96,9 +105,14 @@ class PlatformPostgresTests(unittest.TestCase):
             self.assertEqual(status, 200, payload)
             return cookie.split(";")[0]
 
-        server, thread = start()
+        server, thread = start(strategy="br")
         try:
             owner, rd, other = (login(f"{name}@test.invalid") for name in ("owner", "rd", "other"))
+            self.assertEqual(request("view", owner, id="invalid")[:2],
+                             (400, {"error": "資料格式有誤。"}))
+            for _ in range(5):
+                self.assertEqual(request("login", email="unknown@test.invalid", password="wrong")[0], 401)
+            self.assertEqual(request("login", email=" Unknown@test.invalid ", password="wrong")[0], 429)
             workspace = request("home", owner)[1]["workspaces"][0]["id"]
             status, dashboard, _ = request("create_project", owner, workspace_id=workspace,
                                            name="First Project", rd_email="rd@test.invalid")
@@ -143,6 +157,11 @@ class PlatformPostgresTests(unittest.TestCase):
             self.assertEqual(request("explore", owner, id=session, command={
                 "action": "review_decision", "decision": "accepted",
             })[1]["handoff"]["decision"], "accepted")
+            status, view, _ = request("explore", owner, id=session, command={
+                "action": "message", "text": "One more detail",
+            })
+            self.assertEqual(status, 200, view)
+            self.assertEqual(view["status"], "exploring")
             days = request("wiki_view", rd, scope="session", id=session)[1]["days"]
             self.assertEqual(len(days), 2)
             self.assertIn("每日可更新", days[0]["body"])

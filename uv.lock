@@ -872,7 +872,7 @@ wheels = [
 ]
 
 [[package]]
-name = "requirments-asking"
+name = "requirements-asking"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

@@ -3,33 +3,49 @@
 import io
 import json
 import os
-import secrets
 import re
+import secrets
+from ipaddress import ip_address
 from dataclasses import replace
 from http.cookies import CookieError, SimpleCookie
-from http.server import ThreadingHTTPServer
+from threading import BoundedSemaphore
 from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.types.json import Jsonb
 from pydantic import TypeAdapter
 
+from .errors import UserInputError
 from .export import render_draft
-from .llm import ChatCompletionsModel, build_model_br
-from .platform_db import connect, password_hash, token_digest, verify_password
+from .llm import ChatCompletionsModel, build_web_graph
+from .platform_db import connect, password_hash, reserve_login_attempt, token_digest, verify_password
 from .public_lookup import configured_lookup
 from .rd_review import Handoff, build_rd_reply_graph, review_text
 from .state import Session
-from .web import ASSETS, MAX_BODY_BYTES, PilotHandler, PilotSession
+from .transport import turn_deadline
+from .web import ASSETS, MAX_BODY_BYTES, BoundedHTTPServer, PilotHandler, PilotSession
 from .wiki import daily_wiki, okf_bundle, session_wiki
 
 
 SESSION = TypeAdapter(Session)
+SESSION_VERSION = 1
 DUMMY_PASSWORD_HASH = password_hash(secrets.token_hex(32))
 
 
-class PlatformServer(ThreadingHTTPServer):
-    def __init__(self, address, *, origin, model, lookup=None):
+def restore_state(row):
+    if row["state_version"] != 1:
+        raise ValueError("Unsupported persisted session version")
+    return SESSION.validate_python(row["state"]) if row["state"] is not None else Session()
+
+
+class PlatformServer(BoundedHTTPServer):
+    def __init__(self, address, *, origin, model, lookup=None, strategy="b", trusted_proxy=None):
+        if strategy not in ("b", "br"):
+            raise ValueError("DISCOVERY_WEB_STRATEGY must be b or br")
+        self.strategy = strategy
+        self.trusted_proxy = ip_address(trusted_proxy) if trusted_proxy else None
+        self.login_slots = BoundedSemaphore(2)
+        self.model_slots = BoundedSemaphore(8)
         self.origin = origin
         self.model = model
         self.lookup = lookup
@@ -40,6 +56,15 @@ class PlatformServer(ThreadingHTTPServer):
 class PlatformHandler(PilotHandler):
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        if path == "/healthz":
+            try:
+                with connect() as db:
+                    db.execute("SELECT 1 FROM login_limits LIMIT 0")
+            except psycopg.Error:
+                self.send_json(503, {"ok": False})
+            else:
+                self.send_json(200, {"ok": True})
+            return
         pages = {
             "/": ("platform.html", "text/html"), "/platform.js": ("platform.js", "text/javascript"),
             "/explore": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
@@ -81,7 +106,35 @@ class PlatformHandler(PilotHandler):
             return ""
         return cookie.value if cookie and len(cookie.value) <= 100 else ""
 
+    def client_ip(self):
+        peer = ip_address(self.client_address[0])
+        if peer == self.server.trusted_proxy:
+            try:
+                return str(ip_address(self.headers.get("X-Real-IP", "")))
+            except ValueError:
+                pass
+        return str(peer)
+
     def dispatch(self, action, data):
+        slots = {"login": self.server.login_slots, "explore": self.server.model_slots,
+                 "rd_rewrite": self.server.model_slots}
+        if not isinstance(action, str):
+            self.send_json(400, {"error": "資料格式有誤。"})
+            return
+        limit = slots.get(action)
+        if limit is None:
+            self.dispatch_request(action, data)
+            return
+        if not limit.acquire(blocking=False):
+            status = 429 if action == "login" else 503
+            self.send_json(status, {"error": "請求過多，請稍後再試。"}, Retry_After="1")
+            return
+        try:
+            self.dispatch_request(action, data)
+        finally:
+            limit.release()
+
+    def dispatch_request(self, action, data):
         try:
             with connect() as db:
                 status, payload, headers = self.perform(db, action, data)
@@ -89,8 +142,12 @@ class PlatformHandler(PilotHandler):
                 self.send_content(status, payload, "application/zip", **headers)
             else:
                 self.send_json(status, payload, **headers)
-        except (ValueError, TypeError, KeyError) as error:
-            self.send_json(400, {"error": str(error) if isinstance(error, ValueError) else "資料格式有誤。"})
+        except UserInputError as error:
+            self.send_json(400, {"error": str(error)})
+        except (ValueError, TypeError, KeyError):
+            self.send_json(400, {"error": "資料格式有誤。"})
+        except psycopg.errors.LockNotAvailable:
+            self.send_json(409, {"error": "場次正在處理另一個操作，請稍後再試。"})
         except psycopg.IntegrityError:
             self.send_json(409, {"error": "資料重複或成員資格已變更。"})
         except psycopg.Error:
@@ -102,9 +159,12 @@ class PlatformHandler(PilotHandler):
         token_hash = token_digest(self.login_token())
         if action == "login":
             email, password = data.get("email"), data.get("password")
-            if not isinstance(email, str) or not isinstance(password, str) or len(email) > 254 or len(password) > 256:
+            if not isinstance(email, str) or not isinstance(password, str) or len(email) > 254 or len(password) > 256 or "\x00" in email:
                 return 401, {"error": "帳號或密碼不正確。"}, {}
-            account = db.execute("SELECT * FROM accounts WHERE email = %s", (email.strip().lower(),)).fetchone()
+            email = email.strip().lower()
+            if not reserve_login_attempt(db, self.client_ip(), email):
+                return 429, {"error": "登入請求過多，請稍後再試。"}, {"Retry_After": "300"}
+            account = db.execute("SELECT * FROM accounts WHERE email = %s", (email,)).fetchone()
             valid = verify_password(password, account["password_hash"] if account else DUMMY_PASSWORD_HASH)
             if not account or not valid:
                 return 401, {"error": "帳號或密碼不正確。"}, {}
@@ -133,10 +193,11 @@ class PlatformHandler(PilotHandler):
         if action in ("wiki_view", "wiki_download", "wiki_save") and data.get("scope") != "session":
             return self.shared_wiki(db, user, action, data)
         session_id = UUID(str(data.get("id")))
+        lock = " FOR UPDATE OF s NOWAIT" if action in ("explore", "handoff", "rd_submit") else ""
         row = db.execute(
             """SELECT s.* FROM discovery_sessions s JOIN project_members m
                ON (m.project_id, m.account_id) = (s.project_id, %s)
-               WHERE s.id = %s AND %s IN (s.requester_id, s.rd_id) FOR UPDATE OF s""",
+               WHERE s.id = %s AND %s IN (s.requester_id, s.rd_id)""" + lock,
             (user, session_id, user),
         ).fetchone()
         if row is None:
@@ -180,7 +241,7 @@ class PlatformHandler(PilotHandler):
                )""", (review_text(data.get("rd_email")).lower(), workspace, workspace, user),
         ).fetchone()
         if not peer or peer["id"] == user:
-            raise ValueError("請指定同一工作區的另一位成員。")
+            raise UserInputError("請指定同一工作區的另一位成員。")
         project = uuid4()
         db.execute("INSERT INTO projects (id, workspace_id, name, created_by) VALUES (%s, %s, %s, %s)",
                    (project, workspace, review_text(data.get("name")), user))
@@ -201,7 +262,7 @@ class PlatformHandler(PilotHandler):
              review_text(data.get("rd_email")).lower(), user, user),
         ).fetchone()
         if not inserted:
-            raise ValueError("請選擇你所屬的專案與另一位專案成員。")
+            raise UserInputError("請選擇你所屬的專案與另一位專案成員。")
         return {"id": str(session_id)}
 
     def shared_wiki(self, db, user, action, data):
@@ -222,7 +283,7 @@ class PlatformHandler(PilotHandler):
                 (user, scope_id, user),
             ).fetchone()
         else:
-            raise ValueError("無法辨識知識庫範圍。")
+            raise UserInputError("無法辨識知識庫範圍。")
         if record is None:
             return 404, {"error": "找不到這個知識庫。"}, {}
         # Identifiers come only from the two branches above.
@@ -233,7 +294,7 @@ class PlatformHandler(PilotHandler):
                 return 403, {"error": "只有這個範圍的管理者可發布規則。"}, {}
             updated = data.get("body")
             if not isinstance(updated, str) or len(updated) > 6000:
-                raise ValueError("規則內容最多 6000 字。")
+                raise UserInputError("規則內容最多 6000 字。")
             if data.get("revision") != revision:
                 return 409, {"error": "知識庫已更新，請重新開啟後再編輯。"}, {}
             revision += 1
@@ -304,7 +365,7 @@ class PlatformHandler(PilotHandler):
         if action in ("wiki_view", "wiki_download", "wiki_save"):
             if (user == row["rd_id"] and not handoff) or action == "wiki_save":
                 return 403, {"error": "這份 Session Wiki 尚不可讀取或編輯。"}, {}
-            state = SESSION.validate_python(row["state"]) if row["state"] else Session()
+            state = restore_state(row)
             snapshot = state.snapshot
             if user == row["rd_id"]:
                 submitted = self.materialize_handoff(handoff)
@@ -326,11 +387,14 @@ class PlatformHandler(PilotHandler):
             review = self.materialize_handoff(handoff)
             if action == "rd_rewrite":
                 if review.reply is not None:
-                    raise ValueError("這份草稿已有 RD 回覆。")
+                    raise UserInputError("這份草稿已有 RD 回覆。")
                 try:
-                    result = self.server.rd_graph.invoke({"draft": review.draft, "notes": review_text(data.get("notes"))})
+                    with turn_deadline():
+                        result = self.server.rd_graph.invoke({
+                            "draft": review.draft, "notes": review_text(data.get("notes")),
+                        })
                 except (ValueError, OSError, TypeError, KeyError):
-                    raise ValueError("目前無法整理回覆，可以手動編輯後送出。") from None
+                    raise UserInputError("目前無法整理回覆，可以手動編輯後送出。") from None
                 return 200, {"draft_reply": result["reply"]}, {}
             if action == "rd_submit":
                 review.submit(data.get("notes"), data.get("reply"))
@@ -340,20 +404,20 @@ class PlatformHandler(PilotHandler):
             return 200, review.view(), {}
         if action not in ("view", "explore", "handoff"):
             return 403, {"error": "需求方只能操作探索與交接。"}, {}
-        graph = build_model_br(
-            self.server.model.complete, lookup=self.server.lookup,
+        graph = build_web_graph(
+            self.server.strategy, self.server.model.complete, lookup=self.server.lookup,
             retrieve=lambda text: self.retrieve_knowledge(db, row, text),
         )
-        pilot = PilotSession(graph, io.StringIO())
+        pilot = PilotSession(graph, io.StringIO(), strategy=self.server.strategy)
         pilot.id = str(session_id)
-        graph.restore_session(pilot.id, SESSION.validate_python(row["state"]) if row["state"] else Session())
-        pilot.lookup_offer = row["lookup_offer"]
+        graph.restore_session(pilot.id, restore_state(row))
+        pilot.lookup_offer = row["lookup_offer"] if self.server.strategy == "br" else None
         if handoff:
             pilot.handoff = self.materialize_handoff(handoff)
         if action == "handoff" and not handoff:
             snapshot = graph.export_snapshot(pilot.id)
             if not snapshot.items or data.get("revision") != snapshot.revision:
-                raise ValueError("請先查看目前的草稿版本。")
+                raise UserInputError("請先查看目前的草稿版本。")
             pilot.handoff = Handoff.create(snapshot.revision, render_draft(snapshot), snapshot.items)
             db.execute(
                 "INSERT INTO handoffs (session_id, submitted_revision, draft, items) VALUES (%s, %s, %s, %s)",
@@ -363,7 +427,7 @@ class PlatformHandler(PilotHandler):
         if action == "explore":
             command = data.get("command")
             if not isinstance(command, dict):
-                raise ValueError("請提供探索操作。")
+                raise UserInputError("請提供探索操作。")
             before = graph.export_snapshot(pilot.id)
             pilot.apply(command)
             after = graph.export_snapshot(pilot.id)
@@ -372,8 +436,8 @@ class PlatformHandler(PilotHandler):
                 self.record_wiki(db, session_id, after.revision, "draft",
                                  render_draft(replace(after, items=changed)))
             db.execute(
-                "UPDATE discovery_sessions SET state = %s, lookup_offer = %s, updated_at = now() WHERE id = %s",
-                (Jsonb(SESSION.dump_python(graph.export_session(pilot.id), mode="json")), pilot.lookup_offer, session_id),
+                "UPDATE discovery_sessions SET state = %s, state_version = %s, lookup_offer = %s, updated_at = now() WHERE id = %s",
+                (Jsonb(SESSION.dump_python(graph.export_session(pilot.id), mode="json")), SESSION_VERSION, pilot.lookup_offer, session_id),
             )
             if command.get("action") == "review_decision":
                 db.execute("UPDATE handoffs SET decision = %s WHERE session_id = %s",
@@ -408,7 +472,11 @@ def main():
         timeout=float(os.getenv("DISCOVERY_MODEL_TIMEOUT_SECONDS") or "20"), max_completion_tokens=8192,
     )
     address = (os.getenv("PLATFORM_BIND", "127.0.0.1"), int(os.getenv("PLATFORM_PORT", "8766")))
-    with PlatformServer(address, origin=origin, model=model, lookup=lookup) as server:
+    with PlatformServer(
+        address, origin=origin, model=model, lookup=lookup,
+        strategy=os.getenv("DISCOVERY_WEB_STRATEGY", "b"),
+        trusted_proxy=os.getenv("PLATFORM_TRUSTED_PROXY"),
+    ) as server:
         print(f"Platform available at {origin}", flush=True)
         server.serve_forever()
 

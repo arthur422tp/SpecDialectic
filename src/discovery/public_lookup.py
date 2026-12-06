@@ -7,8 +7,9 @@ from dataclasses import dataclass
 from functools import partial
 from urllib.parse import urlencode, urlsplit
 
+from .transport import upstream_connection
 
-MARKET_DATA_QUERY = "market data API Taiwan US equities exchange coverage real-time quotes update rate official documentation"
+
 MAX_SOURCES = 3
 SEARCH_PROMPT = (
     "Look up this public technical topic. Prefer official provider documentation. "
@@ -29,8 +30,7 @@ def request_json(endpoint: str, headers: dict, payload: dict | None = None) -> d
     path = url.path or "/"
     if url.query:
         path += "?" + url.query
-    connection = http.client.HTTPSConnection(url.hostname, url.port, timeout=10)
-    try:
+    with upstream_connection(http.client.HTTPSConnection, url.hostname, url.port, 10) as connection:
         connection.request(
             "POST" if payload is not None else "GET", path,
             body=json.dumps(payload) if payload is not None else None,
@@ -40,8 +40,6 @@ def request_json(endpoint: str, headers: dict, payload: dict | None = None) -> d
             if response.status != 200:
                 raise OSError(f"Public search returned HTTP {response.status}")
             data = json.loads(response.read(256_000))
-    finally:
-        connection.close()
     if not isinstance(data, dict) or data.get("error"):
         raise ValueError("Invalid public search response")
     return data
@@ -112,8 +110,13 @@ def search_chat_completions(
     )
 
 
-def search_gemini(endpoint: str, key: str, model: str, query: str) -> tuple[PublicSource, ...]:
-    data = request_json(endpoint, {"x-goog-api-key": key, "Api-Revision": "2026-05-20"}, {
+def search_gemini(
+    endpoint: str, key: str, model: str, query: str, *, revision: str | None = None,
+) -> tuple[PublicSource, ...]:
+    headers = {"x-goog-api-key": key}
+    if revision:
+        headers["Api-Revision"] = revision
+    data = request_json(endpoint, headers, {
         "model": model, "input": SEARCH_PROMPT + query,
         "tools": [{"type": "google_search"}], "store": False,
     })
@@ -153,8 +156,13 @@ def configured_lookup(env: Mapping[str, str]) -> Callable[[], tuple[PublicSource
             key = key or env.get("DISCOVERY_MODEL_API_KEY")
     if not key:
         raise ValueError(f"Configure a search API key for {mode}")
+    topic = env.get("DISCOVERY_SEARCH_QUERY", "").strip()
+    if not topic or len(topic) > 500:
+        raise ValueError("Set DISCOVERY_SEARCH_QUERY to a public topic of up to 500 characters")
     if mode == "brave":
-        return partial(search, endpoint, key, MARKET_DATA_QUERY)
+        lookup = partial(search, endpoint, key, topic)
+        lookup.topic = topic
+        return lookup
     model = env.get("DISCOVERY_SEARCH_MODEL", "").strip()
     if not model and mode == "openai-responses" and endpoint == default_endpoint:
         discovery = urlsplit(env.get("DISCOVERY_MODEL_ENDPOINT", ""))
@@ -162,4 +170,7 @@ def configured_lookup(env: Mapping[str, str]) -> Callable[[], tuple[PublicSource
             model = env.get("DISCOVERY_MODEL_NAME", "").strip()
     if not model:
         raise ValueError(f"Set DISCOVERY_SEARCH_MODEL to a search-capable deployment for {mode}")
-    return partial(search, endpoint, key, model, MARKET_DATA_QUERY)
+    options = {"revision": env.get("DISCOVERY_GEMINI_API_REVISION")} if mode == "gemini" else {}
+    lookup = partial(search, endpoint, key, model, topic, **options)
+    lookup.topic = topic
+    return lookup

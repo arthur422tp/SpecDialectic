@@ -28,6 +28,14 @@ from .state import (
 EXPECTED_FAILURES = (OSError, ValueError, TypeError)
 
 
+def model_failure(stage, error):
+    status = getattr(error, "status", None)
+    transient = isinstance(error, (TimeoutError, ConnectionError)) or (
+        isinstance(error, OSError) and status is not None and (status in (408, 429) or 500 <= status < 600)
+    )
+    return {"error": f"{stage}: {type(error).__name__}", "transient_failure": transient}
+
+
 class ActionValidationError(ValueError):
     """A model action violated a named application rule."""
 
@@ -88,7 +96,7 @@ def propose_direct(
             raise ValueError("Invalid proposal")
         check_action(proposal.action)
     except EXPECTED_FAILURES as error:
-        return {"error": f"propose: {type(error).__name__}"}
+        return model_failure("propose", error)
     return {
         "raw_patch": proposal.patch,
         "action": proposal.action,
@@ -103,7 +111,7 @@ def chat_reply(
         action = reply(state)
         check_action(action)
     except EXPECTED_FAILURES as error:
-        return {"error": f"chat: {type(error).__name__}"}
+        return model_failure("chat", error)
     return {"action": action}
 
 
@@ -113,7 +121,7 @@ def extract_patch(
     try:
         return {"raw_patch": extract(state)}
     except EXPECTED_FAILURES as error:
-        return {"error": f"extract: {type(error).__name__}"}
+        return model_failure("extract", error)
 
 
 def validate_patch(
@@ -142,7 +150,7 @@ def review_discovery(
         ):
             raise ValueError("Invalid review")
     except EXPECTED_FAILURES as error:
-        return inconclusive(f"review: {type(error).__name__}")
+        return {**inconclusive(f"review: {type(error).__name__}"), **model_failure("review", error)}
     return {"review": result}
 
 
@@ -211,6 +219,10 @@ def repair_recording_gaps(
             }
         except EXPECTED_FAILURES as error:
             warning = f"recording_repair: {type(error).__name__}"
+            failure = model_failure("recording_repair", error)
+            if failure["transient_failure"]:
+                return {**failure, "action_warning": warning,
+                        "review": replace(review, verdict="inconclusive")}
     else:
         warning = "recording_repair: not_attempted"
     if review.verdict == "converged":
@@ -225,7 +237,7 @@ def plan_and_reply(
         action = plan(state)
         check_reviewed_action(action, state["review"], state["preview"])
     except EXPECTED_FAILURES as error:
-        return inconclusive(f"plan: {type(error).__name__}", state["review"])
+        return {**inconclusive(f"plan: {type(error).__name__}", state["review"]), **model_failure("plan", error)}
     return {"action": action}
 
 
@@ -249,6 +261,8 @@ def blocked_reply(state: DiscoveryGraphState) -> DiscoveryGraphState:
 
 
 def fallback(state: DiscoveryGraphState) -> DiscoveryGraphState:
+    if state.get("transient_failure"):
+        return {"action": Action("已保留你的訊息。服務暫時無法回應，你可以直接繼續對話。", mode="defer")}
     if str(state.get("action_warning") or "").startswith("recording_repair:"):
         return {"action": Action("這輪有已回答的問題尚未同步到草稿。你的回答已保留，不需要重答。", mode="defer")}
     if "preview" in state:
@@ -285,9 +299,11 @@ def commit_turn(
         status = "awaiting_confirmation"
         recommendation = Recommendation(turn_id, revision)
         reply += "\n\nPlease confirm this draft, or continue the discussion."
-    elif review and review.verdict in ("blocked", "inconclusive"):
+    elif review and (review.verdict == "blocked" or (
+        review.verdict == "inconclusive" and not state.get("transient_failure")
+    )):
         status = "paused"
-    elif event is not None or "error" in state or action.mode == "stop":
+    elif event is not None or ("error" in state and not state.get("transient_failure")) or action.mode == "stop":
         status = "paused"
         if (
             event is not None

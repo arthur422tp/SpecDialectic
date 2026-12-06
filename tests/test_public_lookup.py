@@ -111,7 +111,10 @@ class SearchAdapterTests(unittest.TestCase):
 
         env = {"DISCOVERY_MODEL_ENDPOINT": "https://api.openai.com/v1/chat/completions",
                "DISCOVERY_MODEL_API_KEY": "existing-key",
-               "DISCOVERY_SEARCH_MODEL": "search-model"}
-        self.assertEqual(configured_lookup(env).args[1], "existing-key")
+               "DISCOVERY_SEARCH_MODEL": "search-model",
+               "DISCOVERY_SEARCH_QUERY": "calendar API documentation"}
+        lookup = configured_lookup(env)
+        self.assertEqual(lookup.args[1], "existing-key")
+        self.assertEqual(lookup.args[-1], "calendar API documentation")
         with self.assertRaisesRegex(ValueError, "search API key"):
             configured_lookup({**env, "DISCOVERY_SEARCH_ENDPOINT": "https://another.example/v1/responses"})

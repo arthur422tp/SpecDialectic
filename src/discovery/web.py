@@ -1,36 +1,77 @@
-"""Serve the B+R discovery pilot in a browser."""
+"""Serve the discovery pilot in a browser."""
 
 import argparse
 import hmac
 import json
 import os
-from contextlib import ExitStack
 from dataclasses import asdict
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from .errors import UserInputError
 from .domain import RequirementItem
 from .export import render_draft
-from .llm import ChatCompletionsModel, build_model_br
+from .llm import ChatCompletionsModel, build_web_graph
 from .public_lookup import configured_lookup
 from .rd_review import Handoff, build_rd_reply_graph, review_text
+from .transport import turn_deadline
 from .runner import private_file, record, turn_fields
 
 
 ASSETS = Path(__file__).resolve().parents[2] / "frontend"
 MAX_BODY_BYTES = 24_000
 MAX_SESSIONS = 20
+SESSION_IDLE_SECONDS = 24 * 60 * 60
+
+
+class BoundedHTTPServer(ThreadingHTTPServer):
+    daemon_threads = False
+
+    def __init__(self, address, handler, workers=16):
+        self.request_slots = BoundedSemaphore(workers)
+        super().__init__(address, handler)
+
+    def process_request(self, request, client_address):
+        if not self.request_slots.acquire(blocking=False):
+            try:
+                request.settimeout(0.1)
+                body = json.dumps({"error": "請求過多，請稍後再試。"}, ensure_ascii=False).encode()
+                headers = (
+                    "HTTP/1.0 503 Service Unavailable\r\n"
+                    "Content-Type: application/json; charset=utf-8\r\n"
+                    f"Content-Length: {len(body)}\r\n"
+                    "Retry-After: 1\r\nConnection: close\r\n\r\n"
+                )
+                request.sendall(headers.encode() + body)
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.request_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.request_slots.release()
 
 
 class PilotSession:
-    def __init__(self, graph, trace):
+    def __init__(self, graph, trace, *, strategy="br"):
         self.graph = graph
         self.trace = trace
+        self.strategy = strategy
+        self.last_used = monotonic()
         self.id = uuid4().hex
         self.lock = Lock()
         self.lookup_offer = None
@@ -75,10 +116,11 @@ class PilotSession:
         if action == "message":
             text = data.get("text")
             if not isinstance(text, str) or not text.strip() or len(text) > 4000:
-                raise ValueError("請輸入 1–4000 字的訊息。")
+                raise UserInputError("請輸入 1–4000 字的訊息。")
             if before.status not in ("exploring", "awaiting_confirmation"):
-                raise ValueError("請先繼續探索。")
-            outcome = self.graph.turn(self.id, text.strip())
+                raise UserInputError("請先繼續探索。")
+            with turn_deadline():
+                outcome = self.graph.turn(self.id, text.strip())
             fields = turn_fields(before, outcome)
             self.lookup_offer = (
                 outcome.snapshot.messages[-1].turn_id if outcome.public_lookup_status == "offered"
@@ -87,47 +129,49 @@ class PilotSession:
         elif action in ("lookup", "skip_lookup"):
             offer = data.get("lookup_offer")
             if self.lookup_offer is None or offer != self.lookup_offer:
-                raise ValueError("這次搜尋邀請已失效。")
+                raise UserInputError("這次搜尋邀請已失效。")
             fields["lookup_offer"] = offer
             if action == "lookup":
-                outcome = self.graph.turn(self.id, lookup_turn_id=offer)
+                with turn_deadline():
+                    outcome = self.graph.turn(self.id, lookup_turn_id=offer)
                 fields.update(turn_fields(before, outcome))
             self.lookup_offer = None
         elif action == "review_decision":
             if self.handoff is None:
-                raise ValueError("目前沒有送審草稿。")
+                raise UserInputError("目前沒有送審草稿。")
             self.handoff.decide(data.get("decision"))
             fields["decision"] = self.handoff.decision
             fields["submitted_revision"] = self.handoff.revision
         elif action == "pause":
             if before.status not in ("exploring", "awaiting_confirmation"):
-                raise ValueError("目前無法暫停。")
+                raise UserInputError("目前無法暫停。")
             outcome = self.graph.turn(self.id, command="pause")
             self.lookup_offer = None
             fields = turn_fields(before, outcome)
         elif action == "resume":
             if before.status not in ("paused", "completed"):
-                raise ValueError("探索已在進行中。")
+                raise UserInputError("探索已在進行中。")
             self.graph.resume(self.id)
         elif action == "confirm":
             recommendation = before.recommendation
             if recommendation is None or data.get("recommendation") != asdict(recommendation):
-                raise ValueError("草稿已更新，請確認目前顯示的版本。")
+                raise UserInputError("草稿已更新，請確認目前顯示的版本。")
             self.graph.confirm(self.id, recommendation)
             self.lookup_offer = None
             fields["reviewed_turn_id"] = recommendation.turn_id
         else:
-            raise ValueError("無法辨識這個操作。")
+            raise UserInputError("無法辨識這個操作。")
         view = self.view()
-        record(self.trace, self.id, "br", action, status=view["status"],
+        record(self.trace, self.id, self.strategy, action, status=view["status"],
                revision=view["revision"], elapsed_seconds=monotonic() - started, **fields)
         return view
 
 
-class PilotServer(ThreadingHTTPServer):
-    daemon_threads = False
-
-    def __init__(self, address, *, model, trace_dir, origin, access_code, lookup=None):
+class PilotServer(BoundedHTTPServer):
+    def __init__(self, address, *, model, trace_dir, origin, access_code, lookup=None, strategy="b"):
+        if strategy not in ("b", "br"):
+            raise ValueError("DISCOVERY_WEB_STRATEGY must be b or br")
+        self.strategy = strategy
         self.model = model
         self.lookup = lookup
         self.trace_dir = trace_dir
@@ -137,26 +181,43 @@ class PilotServer(ThreadingHTTPServer):
         self.handoffs = {}
         self.rd_graph = build_rd_reply_graph(model.complete)
         self.sessions_lock = Lock()
-        self.files = ExitStack()
         super().__init__(address, PilotHandler)
+
+    def service_actions(self):
+        with self.sessions_lock:
+            self.reap_sessions()
+
+    def reap_sessions(self):
+        cutoff = monotonic() - SESSION_IDLE_SECONDS
+        for session_id, session in list(self.sessions.items()):
+            if session.last_used > cutoff or not session.lock.acquire(blocking=False):
+                continue
+            try:
+                del self.sessions[session_id]
+                if session.handoff:
+                    self.handoffs.pop(session.handoff.token, None)
+                session.trace.close()
+            finally:
+                session.lock.release()
 
     def start_session(self):
         with self.sessions_lock:
+            self.reap_sessions()
             if len(self.sessions) >= MAX_SESSIONS:
-                raise ValueError("測試場次已額滿。")
+                raise UserInputError("測試場次已額滿。")
             session_id = uuid4().hex
-            trace = self.files.enter_context(
-                open(self.trace_dir / f"{session_id}.jsonl", "x", encoding="utf-8", opener=private_file)
-            )
-            session = PilotSession(build_model_br(self.model.complete, lookup=self.lookup), trace)
+            graph = build_web_graph(self.strategy, self.model.complete, lookup=self.lookup)
+            trace = open(self.trace_dir / f"{session_id}.jsonl", "x", encoding="utf-8", opener=private_file)
+            session = PilotSession(graph, trace, strategy=self.strategy)
             session.id = session_id
             self.sessions[session_id] = session
-            record(trace, session_id, "br", "start", surface="web")
+            record(trace, session_id, self.strategy, "start", surface="web")
             return session
 
     def server_close(self):
         super().server_close()
-        self.files.close()
+        for session in self.sessions.values():
+            session.trace.close()
 
 
 class PilotHandler(BaseHTTPRequestHandler):
@@ -188,7 +249,11 @@ class PilotHandler(BaseHTTPRequestHandler):
         except CookieError:
             return None
         token = cookie.get("pilot_session")
-        return self.server.sessions.get(token.value) if token else None
+        with self.server.sessions_lock:
+            session = self.server.sessions.get(token.value) if token else None
+            if session:
+                session.last_used = monotonic()
+            return session
 
     def do_GET(self):
         assets = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
@@ -218,10 +283,10 @@ class PilotHandler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= MAX_BODY_BYTES or self.headers.get_content_type() != "application/json":
-                raise ValueError("請確認訊息長度與格式。")
+                raise UserInputError("請確認訊息長度與格式。")
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
-                raise ValueError("請確認訊息格式。")
+                raise UserInputError("請確認訊息格式。")
         except (ValueError, RecursionError):
             self.send_json(400, {"error": "請確認訊息長度與格式。"})
             return
@@ -261,18 +326,20 @@ class PilotHandler(BaseHTTPRequestHandler):
         snapshot = session.graph.export_snapshot(session.id)
         if session.handoff is None:
             if not snapshot.items or expected_revision != snapshot.revision:
-                raise ValueError("請先查看目前的草稿版本。")
+                raise UserInputError("請先查看目前的草稿版本。")
             handoff = Handoff.create(snapshot.revision, render_draft(snapshot), snapshot.items)
             session.handoff = handoff
             with self.server.sessions_lock:
                 self.server.handoffs[handoff.token] = session
-            record(session.trace, session.id, "br", "handoff", submitted_revision=handoff.revision)
+            record(session.trace, session.id, session.strategy, "handoff", submitted_revision=handoff.revision)
         self.send_json(200, session.view())
 
     def handle_rd(self, data):
         token = data.get("token")
         with self.server.sessions_lock:
             session = self.server.handoffs.get(token) if isinstance(token, str) else None
+            if session:
+                session.last_used = monotonic()
         if session is None:
             self.send_json(404, {"error": "RD 邀請不存在或已失效。"})
             return
@@ -282,18 +349,19 @@ class PilotHandler(BaseHTTPRequestHandler):
             try:
                 if action == "rewrite":
                     if handoff.reply is not None:
-                        raise ValueError("這份草稿已有一筆 RD 回覆。")
+                        raise UserInputError("這份草稿已有一筆 RD 回覆。")
                     notes = review_text(data.get("notes"))
-                    result = self.server.rd_graph.invoke({"draft": handoff.draft, "notes": notes})
+                    with turn_deadline():
+                        result = self.server.rd_graph.invoke({"draft": handoff.draft, "notes": notes})
                     self.send_json(200, {"draft_reply": result["reply"]})
                     return
                 if action == "submit":
                     handoff.submit(data.get("notes"), data.get("reply"))
-                    record(session.trace, session.id, "br", "rd_reply",
+                    record(session.trace, session.id, session.strategy, "rd_reply",
                            submitted_revision=handoff.revision,
                            notes=handoff.notes, reply=handoff.reply)
                 elif action != "view":
-                    raise ValueError("無法辨識這個操作。")
+                    raise UserInputError("無法辨識這個操作。")
             except (ValueError, TypeError, KeyError, OSError) as error:
                 message = "目前無法整理回覆。你仍可手動編輯並送出。" if action == "rewrite" else str(error)
                 self.send_json(400, {"error": message})
@@ -332,7 +400,8 @@ def main():
         )
         args.trace_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         with PilotServer(("127.0.0.1", args.port), model=model, trace_dir=args.trace_dir,
-                         origin=origin, access_code=access_code, lookup=lookup) as server:
+                         origin=origin, access_code=access_code, lookup=lookup,
+                         strategy=os.getenv("DISCOVERY_WEB_STRATEGY", "b")) as server:
             print(f"Pilot available at {origin}", flush=True)
             server.serve_forever()
     except (KeyError, OSError, ValueError) as error:

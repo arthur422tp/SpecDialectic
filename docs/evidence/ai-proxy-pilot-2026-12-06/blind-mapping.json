@@ -1,0 +1,26 @@
+{
+  "P1": {
+    "arm": "br",
+    "case": "booking"
+  },
+  "P2": {
+    "arm": "a",
+    "case": "booking"
+  },
+  "P3": {
+    "arm": "b",
+    "case": "booking"
+  },
+  "P4": {
+    "arm": "b",
+    "case": "stock"
+  },
+  "P5": {
+    "arm": "a",
+    "case": "stock"
+  },
+  "P6": {
+    "arm": "br",
+    "case": "stock"
+  }
+}

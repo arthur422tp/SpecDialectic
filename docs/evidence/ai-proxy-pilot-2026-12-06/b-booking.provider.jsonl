@@ -1,0 +1,5 @@
+{"event": "provider_call", "error": null, "error_detail": null, "input_tokens": 2661, "output_tokens": 831, "retained_usd": "0.00115545", "usage_reconciled": true, "reserved_usd": "0.00115545", "elapsed_seconds": 5.839349208996282}
+{"event": "provider_call", "error": null, "error_detail": null, "input_tokens": 3534, "output_tokens": 1388, "retained_usd": "0.00174780", "usage_reconciled": true, "reserved_usd": "0.00290325", "elapsed_seconds": 9.95556408399716}
+{"event": "provider_call", "error": null, "error_detail": null, "input_tokens": 4098, "output_tokens": 980, "retained_usd": "0.00155460", "usage_reconciled": true, "reserved_usd": "0.00609465", "elapsed_seconds": 6.8461554999958025}
+{"event": "provider_call", "error": null, "error_detail": null, "input_tokens": 4608, "output_tokens": 937, "retained_usd": "0.00162435", "usage_reconciled": true, "reserved_usd": "0.00768850", "elapsed_seconds": 6.354643875005422}
+{"event": "provider_call", "error": null, "error_detail": null, "input_tokens": 5032, "output_tokens": 1371, "retained_usd": "0.00203465", "usage_reconciled": true, "reserved_usd": "0.00972315", "elapsed_seconds": 10.039371124992613}

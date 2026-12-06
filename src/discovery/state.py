@@ -161,6 +161,7 @@ class DiscoveryGraphState(TypedDict, total=False):
     action: Action
     action_warning: str | None
     error: str
+    transient_failure: bool
     committed_outcome: TurnOutcome
     response: str
     model_attempts: list[ModelAttempt]

@@ -56,7 +56,7 @@ is unnecessary. A bearer key requires HTTPS.
 ```sh
 PYTHONPATH=src uv run --env-file .env python - <<'PY'
 import os
-from discovery.llm import ChatCompletionsModel, build_model_br
+from discovery.llm import ChatCompletionsModel, build_model_b
 
 model = ChatCompletionsModel(
     os.environ["DISCOVERY_MODEL_ENDPOINT"],
@@ -64,14 +64,14 @@ model = ChatCompletionsModel(
     api_key=os.getenv("DISCOVERY_MODEL_API_KEY") or None,
     timeout=float(os.getenv("DISCOVERY_MODEL_TIMEOUT_SECONDS") or "20"),
 )
-discovery = build_model_br(model)
+discovery = build_model_b(model)
 result = discovery.turn("demo", "I need to see daily order volumes.")
 print(result.response)
 print(result.snapshot.status, result.model_attempts)
 PY
 ```
 
-Use `build_model_b(model)` for the direct-proposal arm. Both builders also
+Use `build_model_br(model)` to include an independent Reviewer. Both builders also
 accept a callable that takes the system instruction and JSON context and
 returns one JSON string per provider attempt. The shared budget allows one
 retry per turn and at most four total attempts. The HTTP adapter applies a
@@ -200,10 +200,10 @@ The browser HTML, CSS and JavaScript live in the root `frontend/` directory.
 PYTHONPATH=src uv run --locked --env-file .env python -m discovery.web
 ```
 
-Open [the local pilot](http://127.0.0.1:8765). The browser interface uses B+R
-and the configured model endpoint. Each browser can start a discussion, view
-the current committed draft, pause or resume, confirm the latest recommended
-draft, and download Markdown. A refresh in the same browser restores the
+Open [the local pilot](http://127.0.0.1:8765). Both web interfaces use B by
+default. Set `DISCOVERY_WEB_STRATEGY=br` to enable the independent Reviewer,
+confirmation recommendations, and optional public lookup. Each browser can
+start a discussion, view the committed draft, pause or resume, and download Markdown. A refresh in the same browser restores the
 session while the server is running. Download the draft before restarting
 the server. JSONL traces are written under `discovery-traces/` with the
 discussion text and turn details.
@@ -213,12 +213,17 @@ reverse proxy. Set `DISCOVERY_PILOT_CODE` to an unguessable access code and
 pass `--origin https://your-pilot-host` with the exact public origin. Forward
 requests to `127.0.0.1:8765` and preserve the browser's Origin header. Give
 participants the URL and access code. The server permits up to 20 in-memory
-sessions per process.
+sessions per process and expires inactive sessions and their RD invites after
+24 hours. Previously written JSONL traces remain on disk. The per-turn budget
+for upstream requests defaults to 60 seconds (`DISCOVERY_TURN_TIMEOUT_SECONDS`).
+Transient upstream failures preserve the message and allow the discussion to
+continue.
 
-### Optional market-data lookup experiment
+### Optional public lookup
 
-The browser pilot loads a search adapter automatically when configuration is
-available. With an official OpenAI Discovery endpoint, it defaults to the
+With `DISCOVERY_WEB_STRATEGY=br`, configure
+`DISCOVERY_SEARCH_QUERY` with a public search topic of up to 500 characters.
+The two web interfaces load a search adapter when its credentials are available. With an official OpenAI Discovery endpoint, it defaults to the
 Responses API using the configured Discovery model and key. Set
 `DISCOVERY_SEARCH_MODE` or `DISCOVERY_SEARCH_MODEL` to override those defaults.
 
@@ -226,7 +231,7 @@ Responses API using the configured Discovery model and key. Set
 | --- | --- | --- |
 | `openai-responses` | OpenAI Responses with `web_search` | Set `DISCOVERY_SEARCH_MODEL` to a supported model. Uses `OPENAI_API_KEY` or the existing Discovery key when Discovery also calls official OpenAI. |
 | `chat-completions` | Chat Completions with `web_search_options` | Set `DISCOVERY_SEARCH_MODEL` to a search-enabled deployment. For official OpenAI, use `gpt-5-search-api`. |
-| `gemini` | Gemini Interactions with `google_search` | Set `DISCOVERY_SEARCH_MODEL` to a supported model and provide `GEMINI_API_KEY`. |
+| `gemini` | Gemini Interactions with `google_search` | Set `DISCOVERY_SEARCH_MODEL` to a supported model and provide `GEMINI_API_KEY`. Set `DISCOVERY_GEMINI_API_REVISION` when the deployment requires a particular revision. |
 | `brave` | Brave Web Search | Set `BRAVE_SEARCH_API_KEY`. No search model setting is required. |
 
 `DISCOVERY_SEARCH_API_KEY` can supply a key explicitly in any mode.
@@ -237,8 +242,8 @@ Brave key selects Brave, otherwise the default is OpenAI Responses.
 
 When the Reviewer flags a relevant external question, the browser displays
 **上網查詢** and **先不用**. Only approval sends a request. The request
-contains a fixed public topic about Taiwan and US equity market data. Some hosted search tools may issue multiple upstream queries within
-that request. The planner receives up to three cited results. Source material
+contains the configured public topic. Some hosted search tools may issue
+multiple upstream queries within that request. The planner receives up to three cited results. Source material
 helps compare options. Account permissions and actual update feasibility
 remain subject to RD verification. When the server has no search configuration,
 it runs the normal conversation without a search offer.
@@ -262,18 +267,30 @@ Set a unique `POSTGRES_PASSWORD` and the Discovery model configuration in
 
 ```sh
 docker compose up -d --build
+docker compose exec app /app/.venv/bin/python -m discovery.platform_db create-workspace Demo
 docker compose exec app /app/.venv/bin/python -m discovery.platform_db add-user requester@example.com --workspace Demo
 docker compose exec app /app/.venv/bin/python -m discovery.platform_db add-user rd@example.com --workspace Demo
 ```
 
-The command prompts privately for a password. The first account in a workspace
-administers its Enterprise Wiki. A workspace member can start a project with
+The `add-user` command prompts privately for a password and requires an
+existing workspace. The first account in a workspace administers its Enterprise
+Wiki. To grant an existing account access to another workspace or promote
+a member, run the corresponding command.
+
+```sh
+docker compose exec app /app/.venv/bin/python -m discovery.platform_db add-member rd@example.com --workspace Demo
+docker compose exec app /app/.venv/bin/python -m discovery.platform_db promote-admin rd@example.com --workspace Demo
+```
+
+A workspace member can start a project with
 another workspace member. The creator maintains that project's Wiki, and both
 project members can start sessions. Each session records its requester and
 assigned RD. RD sees the assigned conversation in the project list and can
 read the submitted version once the requester hands it off. PostgreSQL holds
 login sessions, committed discovery state, submitted snapshots and review
-results. Existing memory-only pilot sessions are separate.
+results. Migration 004 marks existing persisted sessions as schema version 1.
+Future format changes can migrate or decode them by version. Existing
+memory-only pilot sessions are separate.
 
 Open [the platform](http://127.0.0.1:8766). The dashboard lists your projects
 and conversations and allows viewing and downloading scoped OKF bundles.
@@ -282,3 +299,34 @@ The RD view uses the submitted draft. Enterprise and Project Wiki are published
 rules maintained by the workspace administrator and project creator respectively.
 The platform supplies applicable published rules to Discovery as scoped context.
 Compose binds to localhost and retains its PostgreSQL volume across restarts.
+
+
+### Platform HTTPS and health
+
+Set `PLATFORM_ORIGIN` to the exact public HTTPS origin, such as
+`https://discovery.example.com`, and run the reverse proxy on the Compose
+host. Point it at `http://127.0.0.1:8766` and preserve the browser's
+`Origin` header. Keep the backend port bound to localhost. The HTTPS origin
+enables Secure login cookies. This Caddy example forwards to the local port.
+
+```caddyfile
+discovery.example.com {
+    reverse_proxy 127.0.0.1:8766 {
+        header_up X-Real-IP {remote_host}
+    }
+}
+```
+
+Set `PLATFORM_TRUSTED_PROXY` to the exact proxy peer IP as seen by the app
+inside the container, which may be the Docker gateway address. The app only
+honors `X-Real-IP` from that peer. Configure the proxy to overwrite the
+header and ensure untrusted clients cannot reach the backend listener directly.
+Without a trusted peer setting, login attempts are counted against the TCP
+peer address.
+
+Login permits five attempts per normalized email and source IP and 30 per
+source IP in a five-minute window. Excess attempts receive HTTP 429. A
+platform process admits at most 16 concurrent HTTP requests and eight
+exploration or RD rewrite requests. A concurrent write to a busy session
+receives HTTP 409. `GET /healthz` lets the container check app and database
+readiness.

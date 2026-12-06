@@ -68,7 +68,7 @@ class GraphTests(TestCase):
                 self.assertEqual(result.review.verdict, "inconclusive")
                 self.assertIsNone(result.snapshot.recommendation)
 
-    def test_fatal_failure_retains_input_and_base_without_review(self):
+    def test_extraction_timeout_retains_input_and_base_without_review(self):
         def unexpected(_):
             self.fail("Review and validation must be skipped after extraction failure")
 
@@ -79,7 +79,7 @@ class GraphTests(TestCase):
 
         self.assertEqual(result.snapshot.messages[0].text, "Keep my message")
         self.assertEqual(result.snapshot.items, ())
-        self.assertEqual(result.snapshot.status, "paused")
+        self.assertEqual(result.snapshot.status, "exploring")
         self.assertIsNone(result.snapshot.recommendation)
 
     def test_invalid_envelope_keeps_previous_draft_and_skips_review(self):
@@ -133,7 +133,7 @@ class GraphTests(TestCase):
                 result = graph.turn("session", "Dashboard")
 
                 self.assertEqual(result.snapshot.items, ("dashboard",))
-                self.assertEqual(result.snapshot.status, "paused")
+                self.assertEqual(result.snapshot.status, "exploring" if verdict == "timeout" else "paused")
                 expected = "inconclusive" if verdict == "timeout" else verdict
                 self.assertEqual(result.review.verdict, expected)
                 self.assertIsNone(result.snapshot.recommendation)
