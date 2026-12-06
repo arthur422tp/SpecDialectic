@@ -173,6 +173,30 @@ class ModelDiscoveryTests(unittest.TestCase):
         self.assertEqual(result.snapshot.status, "awaiting_confirmation")
         self.assertEqual(graph.confirm("demo", result.snapshot.recommendation).status, "completed")
 
+    def test_reviewer_cannot_converge_with_an_actionable_permission_gap(self):
+        def contradictory_review(context):
+            return {
+                "verdict": "converged", "rationale": "The viewing role is clear.",
+                "findings": [{
+                    "description": "Who can make bookings is still open.", "owner": "pm",
+                    "user_actionable": True, "decision_impact": "Changes booking permissions.",
+                    "evidence_ids": [context["current_message"]["id"]], "item_ids": [],
+                    "suggested_mode": "clarify",
+                }],
+            }
+
+        model = ScriptedModel(
+            {"operations": []}, contradictory_review,
+            lambda context: (
+                {"mode": "summarize", "reply": "Ready for confirmation."}
+                if "review" in context else contradictory_review(context)
+            ),
+        )
+        result = build_model_br(model).turn("booking", "Company staff can view free rooms.")
+        self.assertEqual(result.review.verdict, "inconclusive")
+        self.assertIsNone(result.snapshot.recommendation)
+        self.assertEqual(result.model_attempts[-1].error_detail, "converged_with_actionable_finding")
+
     def test_br_four_attempt_cap_keeps_preview_on_planner_failure(self):
         model = ScriptedModel(
             TimeoutError(), extract, {"verdict": "converged", "rationale": "Ready for review.", "findings": []},

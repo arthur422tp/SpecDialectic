@@ -142,6 +142,13 @@ token usage from an unusable response remains available for accounting.
 
 CONVERGED is a recommendation, not terminal human approval. Normal completion of B+R requires explicit confirmation of latest committed recommendation; user may decline/reopen; any substantive new input requires fresh review, even if patch empty. See ARCHITECTURE §3A.2. No fixed conversation length, but no guarantee convergence. If repeated attempts do not advance understanding, change explanation, compare alternatives, defer or recommend pause; never generate endless questions merely to satisfy completeness. No forced continuation after user asks to stop. A/B natural stopping remains enabled as comparison, not independent-review completion.
 
+Before recommending convergence, distinguish the audience that can view an
+in-scope resource from the actors allowed to create, change or cancel it.
+Clarify the most consequential unanswered action when the answer changes
+first-release behavior and the requester can decide. Treat authentication
+and technical feasibility as RD checks when the requester cannot decide.
+A recommendation that still contains a requester-actionable finding is invalid.
+
 ### 5.3 Planning from findings
 
 Use highest relevant impact that is answerable or meaningfully discussable by user; not necessarily highest theoretical severity. Prefer addressing current user question; select one main issue, explain why it matters in plain terms when helpful. Present balanced alternatives, including doing nothing or maintaining existing choice. Ask specific counterfactual only where grounded, e.g. whether daily summary would support the actual meeting need, not assert it is cheaper by a fabricated amount. If no useful answer, say what RD should investigate rather than ask user to guess. For convergence, summarize initial goal, current choice and known reasons, alternatives if relevant, remaining unknowns/owners and next action. Never claim actual saved changes until renderer. If planner cannot safely produce an action consistent with review, fall back to INCONCLUSIVE; no model-model retry loop beyond attempt budget.

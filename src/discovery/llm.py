@@ -140,6 +140,17 @@ blocked for an impediment that prevents a useful next step, converged when no
 worthwhile requester action remains and a next step is clear, or inconclusive
 when judgment is unreliable. A pending RD check can coexist with convergence.
 
+Before converging, distinguish who may view from who may create, change, or
+cancel an in-scope action. A viewing audience does not establish permission to
+perform an action. If different actors would materially change first-release
+behavior and the requester can decide, return continue with one focused
+question on the most consequential unresolved actor. For example, when
+employees can view rooms and booking is in scope, check whether employees
+book directly or designated coordinators book for them. Use the transcript to
+avoid asking again if the answer is already there. Defer authentication,
+implementation, and feasibility details to RD when the requester cannot
+decide them. Do not turn this into a checklist of speculative permissions.
+
 Return at most two findings, only those that affect the next action. Use one
 short sentence each for description, decision impact, and overall rationale.
 Cite only the minimum visible message IDs and relevant validated item IDs.
@@ -301,6 +312,8 @@ def model_step(
                         "\nWrite the main question once, then copy that exact sentence "
                         "into both reply and question. Keep the wording and punctuation identical."
                     )
+                elif detail == "converged_with_actionable_finding":
+                    request += "\nUse continue when a consequential requester-actionable finding remains."
                 elif detail == "provider_output_limit" and stage == "review":
                     request += "\nReturn only the most consequential finding and a one-sentence rationale."
             else:
@@ -364,8 +377,11 @@ def parse_review(raw: str, state: DiscoveryGraphState) -> Review:
             raise ModelResponseError("invalid_recording_gap")
         if not item_ids.issuperset(finding.item_ids):
             raise ModelResponseError("unknown_finding_item")
-    if output.verdict == "continue" and not any(finding.user_actionable for finding in output.findings):
+    has_actionable_finding = any(finding.user_actionable for finding in output.findings)
+    if output.verdict == "continue" and not has_actionable_finding:
         raise ModelResponseError("continue_without_actionable_finding")
+    if output.verdict == "converged" and has_actionable_finding:
+        raise ModelResponseError("converged_with_actionable_finding")
     return Review(
         output.verdict, output.rationale,
         tuple(DiscoveryFinding(**finding.model_dump()) for finding in output.findings),

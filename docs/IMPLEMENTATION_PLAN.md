@@ -139,3 +139,13 @@ and supplies up to three excerpts as historical reference. The RD journal
 excludes requester draft changes made after submission. Older platform
 sessions can still export their existing snapshot. Journal entries begin
 when this feature records a new event.
+
+
+## 8. Interim strategy for engineering
+
+Use B as the working comparison and provisional exploration strategy while
+the platform is prepared for human testing. Keep A as a baseline and B+R
+available for convergence experiments. The
+[2026-12-06 AI requester and RD proxy pilot](./AI_PROXY_PILOT_2026-12-06.md)
+records the interim evidence, failure modes and scope. Reassess against human
+requester and RD feedback once the platform is available to participants.
