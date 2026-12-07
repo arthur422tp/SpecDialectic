@@ -22,9 +22,10 @@ def legacy_hash(password=PASSWORD):
 
 
 class _Db:
-    def __init__(self, rows):
+    def __init__(self, rows, rowcount=1):
         self.rows = list(rows)
         self.calls = []
+        self.rowcount = rowcount
 
     def execute(self, query, params=None):
         self.calls.append((" ".join(str(query).split()), params))
@@ -56,6 +57,13 @@ def _queries(db, fragment):
     return [params for query, params in db.calls if fragment in query]
 
 
+def _has_query(db, sql):
+    return any(query == " ".join(sql.split()) for query, _params in db.calls)
+
+
+CAS_UPDATE = "UPDATE accounts SET password_hash = %s WHERE id = %s AND password_hash = %s"
+
+
 class PlatformLoginLifecycleTests(unittest.TestCase):
     def setUp(self):
         self.handler = _Perform()
@@ -79,25 +87,40 @@ class PlatformLoginLifecycleTests(unittest.TestCase):
         self.assertEqual(payload, {"error": BAD_LOGIN})
         self.assertEqual(headers, {})
         self.assertEqual(_queries(disabled, "INSERT INTO login_sessions"), [])
+        self.assertEqual(_queries(disabled, "UPDATE accounts SET password_hash"), [])
+
+        legacy_disabled = _Db([{
+            "id": self.user,
+            "email": "owner@test.invalid",
+            "password_hash": legacy_hash(),
+            "disabled_at": "2026-01-01T00:00:00Z",
+        }])
+        status, payload, headers = self._login(legacy_disabled)
+        self.assertEqual((status, payload, headers), (401, {"error": BAD_LOGIN}, {}))
+        self.assertEqual(_queries(legacy_disabled, "UPDATE accounts SET password_hash"), [])
+        self.assertEqual(_queries(legacy_disabled, "INSERT INTO login_sessions"), [])
 
         unknown = _Db([None])
         status, payload, _headers = self._login(unknown, password="wrong-password")
         self.assertEqual((status, payload), (401, {"error": BAD_LOGIN}))
 
     def test_login_rehashes_legacy_hash_and_skips_current_hash(self):
+        stored = legacy_hash()
         legacy = _Db([{
             "id": self.user,
             "email": "owner@test.invalid",
-            "password_hash": legacy_hash(),
+            "password_hash": stored,
             "disabled_at": None,
         }])
         status, payload, headers = self._login(legacy)
         self.assertEqual((status, payload), (200, {"ok": True}))
         self.assertIn("platform_login=", headers["Set_Cookie"])
+        self.assertTrue(_has_query(legacy, CAS_UPDATE))
         updates = _queries(legacy, "UPDATE accounts SET password_hash")
         self.assertEqual(len(updates), 1)
-        new_hash, account_id = updates[0]
+        new_hash, account_id, previous = updates[0]
         self.assertEqual(account_id, self.user)
+        self.assertEqual(previous, stored)
         self.assertTrue(new_hash.startswith("$scrypt$ln=17,"))
         self.assertTrue(verify_password(PASSWORD, new_hash))
         self.assertFalse(password_needs_rehash(new_hash))
@@ -148,10 +171,12 @@ class PlatformLoginLifecycleTests(unittest.TestCase):
         })
         self.assertEqual((status, payload), (200, {"ok": True}))
         self.assertTrue(headers["Set_Cookie"].startswith("platform_login=; Max-Age=0"))
+        self.assertTrue(_has_query(db, CAS_UPDATE))
         updates = _queries(db, "UPDATE accounts SET password_hash")
         self.assertEqual(len(updates), 1)
-        new_hash, account_id = updates[0]
+        new_hash, account_id, previous = updates[0]
         self.assertEqual(account_id, self.user)
+        self.assertEqual(previous, stored)
         self.assertTrue(verify_password(REPLACEMENT, new_hash))
         self.assertFalse(verify_password(PASSWORD, new_hash))
         self.assertEqual(_queries(db, "DELETE FROM login_sessions WHERE account_id"), [(self.user,)])
@@ -187,3 +212,54 @@ class PlatformLoginLifecycleTests(unittest.TestCase):
         })
         self.assertEqual((status, payload), (400, {"error": "資料格式有誤。"}))
         self.assertEqual(_queries(malformed, "SELECT password_hash"), [])
+
+    def test_login_rehash_aborts_when_compare_and_swap_misses(self):
+        stored = legacy_hash()
+        db = _Db([{
+            "id": self.user,
+            "email": "owner@test.invalid",
+            "password_hash": stored,
+            "disabled_at": None,
+        }], rowcount=0)
+        status, payload, headers = self._login(db)
+        self.assertEqual((status, payload, headers), (401, {"error": BAD_LOGIN}, {}))
+        self.assertTrue(_has_query(db, CAS_UPDATE))
+        updates = _queries(db, "UPDATE accounts SET password_hash")
+        self.assertEqual(len(updates), 1)
+        _new_hash, account_id, previous = updates[0]
+        self.assertEqual((account_id, previous), (self.user, stored))
+        self.assertTrue(verify_password(PASSWORD, _new_hash))
+        self.assertEqual(_queries(db, "INSERT INTO login_sessions"), [])
+        self.assertEqual(_queries(db, "DELETE FROM login_sessions"), [])
+
+    def test_change_password_aborts_when_compare_and_swap_misses(self):
+        stored = password_hash(PASSWORD)
+        db = _Db([
+            {"id": self.user, "email": "owner@test.invalid"},
+            {"password_hash": stored},
+        ], rowcount=0)
+        status, payload, headers = self.handler.perform(db, "change_password", {
+            "current_password": PASSWORD,
+            "new_password": REPLACEMENT,
+        })
+        self.assertEqual((status, payload, headers), (401, {"error": BAD_LOGIN}, {}))
+        self.assertTrue(_has_query(db, CAS_UPDATE))
+        updates = _queries(db, "UPDATE accounts SET password_hash")
+        self.assertEqual(len(updates), 1)
+        _new_hash, account_id, previous = updates[0]
+        self.assertEqual((account_id, previous), (self.user, stored))
+        self.assertTrue(verify_password(REPLACEMENT, _new_hash))
+        self.assertEqual(_queries(db, "DELETE FROM login_sessions"), [])
+
+    def test_change_password_missing_account_row_returns_401(self):
+        db = _Db([
+            {"id": self.user, "email": "owner@test.invalid"},
+            None,
+        ])
+        status, payload, headers = self.handler.perform(db, "change_password", {
+            "current_password": PASSWORD,
+            "new_password": REPLACEMENT,
+        })
+        self.assertEqual((status, payload, headers), (401, {"error": BAD_LOGIN}, {}))
+        self.assertEqual(_queries(db, "UPDATE accounts SET password_hash"), [])
+        self.assertEqual(_queries(db, "DELETE FROM login_sessions"), [])

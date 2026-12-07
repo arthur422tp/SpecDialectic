@@ -250,10 +250,12 @@ class PlatformHandler(HealthHandler):
             if not account or not valid or account["disabled_at"] is not None:
                 return 401, {"error": "帳號或密碼不正確。"}, {}
             if password_needs_rehash(account["password_hash"]):
-                db.execute(
-                    "UPDATE accounts SET password_hash = %s WHERE id = %s",
-                    (password_hash(password), account["id"]),
+                updated = db.execute(
+                    "UPDATE accounts SET password_hash = %s WHERE id = %s AND password_hash = %s",
+                    (password_hash(password), account["id"], account["password_hash"]),
                 )
+                if updated.rowcount == 0:
+                    return 401, {"error": "帳號或密碼不正確。"}, {}
             token = secrets.token_urlsafe(32)
             db.execute("DELETE FROM login_sessions WHERE token_hash = %s OR expires_at <= now()", (token_hash,))
             db.execute("INSERT INTO login_sessions (token_hash, account_id) VALUES (%s, %s)",
@@ -275,16 +277,18 @@ class PlatformHandler(HealthHandler):
             if not isinstance(current, str) or not isinstance(new, str):
                 return 400, {"error": "資料格式有誤。"}, {}
             row = db.execute("SELECT password_hash FROM accounts WHERE id = %s", (user,)).fetchone()
-            if not verify_password(current, row["password_hash"]):
+            if row is None or not verify_password(current, row["password_hash"]):
                 return 401, {"error": "帳號或密碼不正確。"}, {}
             try:
                 validate_password(new)
             except ValueError:
                 return 400, {"error": "密碼須為 12–256 字元。"}, {}
-            db.execute(
-                "UPDATE accounts SET password_hash = %s WHERE id = %s",
-                (password_hash(new), user),
+            updated = db.execute(
+                "UPDATE accounts SET password_hash = %s WHERE id = %s AND password_hash = %s",
+                (password_hash(new), user, row["password_hash"]),
             )
+            if updated.rowcount == 0:
+                return 401, {"error": "帳號或密碼不正確。"}, {}
             db.execute("DELETE FROM login_sessions WHERE account_id = %s", (user,))
             return 200, {"ok": True}, {"Set_Cookie": f"platform_login=; Max-Age=0{cookie}"}
         if action == "logout":
