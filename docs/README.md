@@ -8,7 +8,7 @@
 平台以 PostgreSQL 保存工作區、專案、探索場次和 RD 交接，並已實作
 Enterprise Wiki、Project Wiki 與 Session Wiki。瀏覽器探索預設採 B，可設定使用 B+R。
 M0 的代理評估用於工程迭代。正式 M2 配對評估、真人 RD 校準與真人 pilot 待完成。
-啟動與部署方式見 [repo README](../README.md)，正式里程碑見 [實作計畫](./IMPLEMENTATION_PLAN.md)。
+試用方式見 [TRY.md](./TRY.md)，部署見 [DEVELOPMENT.md](./DEVELOPMENT.md)，正式里程碑見 [實作計畫](./IMPLEMENTATION_PLAN.md)。
 
 ## Reading order
 
