@@ -32,7 +32,8 @@ EXPECTED_FAILURES = (OSError, ValueError, TypeError)
 
 def _published_attempts(model) -> dict:
     """State update published by ``model_step`` (new attempts only)."""
-    update = getattr(model, "attempt_updates", None)
+    get_update = getattr(model, "get_attempt_updates", None)
+    update = get_update() if callable(get_update) else None
     if not isinstance(update, dict):
         return {}
     attempts = update.get("model_attempts") or []

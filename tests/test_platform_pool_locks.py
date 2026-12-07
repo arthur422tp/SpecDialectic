@@ -18,13 +18,16 @@ def _handler(server):
 
 
 class _Result:
-    def __init__(self, sql, row, user, *, conflict=False):
+    def __init__(self, sql, row, user, *, conflict=False, advisory_busy=False):
         self.sql = sql
         self.rowcount = 0 if conflict and "UPDATE discovery_sessions" in sql else 1
         self._row = row
         self._user = user
+        self._advisory_busy = advisory_busy
 
     def fetchone(self):
+        if "pg_try_advisory_xact_lock" in self.sql:
+            return {"acquired": not self._advisory_busy}
         if "login_sessions" in self.sql:
             return {"id": self._user, "email": "owner@test.invalid"}
         if "discovery_sessions s" in self.sql:
@@ -36,10 +39,11 @@ class _Result:
 
 
 class _DB:
-    def __init__(self, row, user, *, conflict=False):
+    def __init__(self, row, user, *, conflict=False, advisory_busy=False):
         self.row = row
         self.user = user
         self.conflict = conflict
+        self.advisory_busy = advisory_busy
         self.statements = []
         self.params = []
         self.rolled_back = False
@@ -47,14 +51,20 @@ class _DB:
     def execute(self, sql, params=None, **_kwargs):
         self.statements.append(sql)
         self.params.append(params)
-        return _Result(sql, self.row, self.user, conflict=self.conflict)
+        return _Result(
+            sql,
+            self.row,
+            self.user,
+            conflict=self.conflict,
+            advisory_busy=self.advisory_busy,
+        )
 
     def rollback(self):
         self.rolled_back = True
 
 
 class ExploreCasTests(unittest.TestCase):
-    def _run(self, action, data, *, conflict=False, spy=None):
+    def _run(self, action, data, *, conflict=False, advisory_busy=False, spy=None):
         user = uuid4()
         session_id = uuid4()
         row = {
@@ -62,7 +72,7 @@ class ExploreCasTests(unittest.TestCase):
             "requester_id": user, "lookup_offer": None, "state_version": 1,
             "state": None, "title": "t",
         }
-        db = _DB(row, user, conflict=conflict)
+        db = _DB(row, user, conflict=conflict, advisory_busy=advisory_busy)
         origin = "http://127.0.0.1:9"
         patcher = patch("discovery.platform_web.PilotSession.apply", spy or (lambda *args, **kwargs: None))
         with patcher, PlatformServer(("127.0.0.1", 0), origin=origin, model=object(), strategy="b") as server:
@@ -110,6 +120,22 @@ class ExploreCasTests(unittest.TestCase):
         params = next(params for sql, params in zip(db.statements, db.params) if "UPDATE discovery_sessions" in sql)
         self.assertEqual(params[1], 2)
         self.assertEqual(params[4], 1)
+
+    def test_explore_advisory_conflict_returns_409_before_model_call(self):
+        called = []
+
+        db, status, payload, _during = self._run(
+            "explore",
+            {"command": {"action": "pause"}},
+            advisory_busy=True,
+            spy=lambda *_args, **_kwargs: called.append(True),
+        )
+
+        self.assertEqual(status, 409)
+        self.assertEqual(payload["error"], "場次正在處理另一個操作，請稍後再試。")
+        self.assertEqual(called, [])
+        self.assertTrue(any("pg_try_advisory_xact_lock" in sql for sql in db.statements))
+        self.assertFalse(any("discovery_sessions s" in sql for sql in db.statements))
 
     def test_handoff_keeps_short_row_lock(self):
         db, _status, _payload, _during = self._run("handoff", {"revision": 0})

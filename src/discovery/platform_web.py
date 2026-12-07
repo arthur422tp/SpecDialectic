@@ -346,6 +346,13 @@ class PlatformHandler(HealthHandler):
         if graph_lock is not None:
             graph_lock.acquire()
         try:
+            if action == "explore":
+                acquired = db.execute(
+                    "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS acquired",
+                    (str(session_id),),
+                ).fetchone()
+                if not acquired["acquired"]:
+                    return 409, {"error": "場次正在處理另一個操作，請稍後再試。"}, {}
             lock = " FOR UPDATE OF s NOWAIT" if action in ("handoff", "rd_submit") else ""
             row = db.execute(
                 """SELECT s.* FROM discovery_sessions s JOIN project_members m

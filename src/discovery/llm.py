@@ -4,6 +4,7 @@ import http.client
 import json
 import re
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 from math import isfinite
 from threading import Lock
@@ -277,6 +278,10 @@ def model_step(
     context_builder: Callable[[DiscoveryGraphState], str] = context_for,
     max_attempts: int = 2,
 ) -> Callable[[DiscoveryGraphState], Output]:
+    attempt_updates: ContextVar[dict] = ContextVar(
+        f"{stage}_attempt_updates",
+        default={},
+    )
     prompt = (
         f"{CORE}\n\n{instruction}\n\nReturn one JSON object matching this schema:\n"
         f"{json.dumps(schema.model_json_schema())}"
@@ -286,7 +291,7 @@ def model_step(
         # New attempts only. Graph nodes copy this into {"model_attempts": [...]}
         # so the reducer records them. Do not append onto the channel list.
         recorded: list[ModelAttempt] = []
-        run.attempt_updates = {"model_attempts": recorded}
+        attempt_updates.set({"model_attempts": recorded})
         attempts = list(state["model_attempts"])
         context = context_builder(state)
         retry_available = len({attempt.stage for attempt in attempts}) == len(attempts)
@@ -335,6 +340,7 @@ def model_step(
                 ))
         raise AssertionError("Unreachable after one retry")
 
+    run.get_attempt_updates = attempt_updates.get
     return run
 
 

@@ -1,14 +1,53 @@
 import json
+import threading
 import unittest
 
 from langgraph.checkpoint.memory import InMemorySaver
 
 from discovery.graph import build_br
-from discovery.llm import build_model_br
+from discovery.llm import build_model_b, build_model_br
 from discovery.state import Action, ModelAttempt, Review, merge_model_attempts
 
 
 class GraphCheckpointTests(unittest.TestCase):
+    def test_concurrent_model_runs_keep_their_own_attempts(self):
+        second_started = threading.Event()
+        first_finished = threading.Event()
+        first_calls = 0
+
+        def model(_instruction, context):
+            nonlocal first_calls
+            text = json.loads(context)["current_message"]["text"]
+            if text == "first":
+                first_calls += 1
+                if first_calls == 1:
+                    self.assertTrue(second_started.wait(1))
+                    raise ValueError("retry first")
+                return '{"patch":{"operations":[]},"action":{"mode":"answer","reply":"first"}}'
+            second_started.set()
+            self.assertTrue(first_finished.wait(1))
+            return '{"patch":{"operations":[]},"action":{"mode":"answer","reply":"second"}}'
+
+        graph = build_model_b(model)
+        outcomes = {}
+
+        def run(session_id):
+            outcomes[session_id] = graph.turn(session_id, session_id)
+            if session_id == "first":
+                first_finished.set()
+
+        first = threading.Thread(target=run, args=("first",))
+        second = threading.Thread(target=run, args=("second",))
+        first.start()
+        second.start()
+        first.join(2)
+        second.join(2)
+
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(len(outcomes["first"].model_attempts), 2)
+        self.assertEqual(len(outcomes["second"].model_attempts), 1)
+
     def test_prior_error_does_not_force_fallback_next_turn(self):
         calls = {"extract": 0}
 

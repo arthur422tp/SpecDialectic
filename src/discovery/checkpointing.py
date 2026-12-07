@@ -1,5 +1,6 @@
 """LangGraph checkpoint construction and DB-authoritative stale recovery."""
 
+import logging
 import os
 from contextlib import contextmanager
 
@@ -122,7 +123,12 @@ def platform_checkpoint_saver():
 
 def discard_stale_thread(saver, thread_id, db_revision):
     config = {"configurable": {"thread_id": str(thread_id)}}
-    saved = saver.get_tuple(config)
+    try:
+        saved = saver.get_tuple(config)
+    except Exception:
+        logging.warning("Checkpoint read failed; rebuilding from authoritative database state")
+        saver.delete_thread(str(thread_id))
+        return True
     if saved is None:
         return False
     values = saved.checkpoint.get("channel_values") or {}

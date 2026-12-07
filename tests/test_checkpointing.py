@@ -102,6 +102,26 @@ class CheckpointingTests(unittest.TestCase):
             saver.get_tuple({"configurable": {"thread_id": "session-1"}}),
         )
 
+    def test_discard_stale_thread_deletes_checkpoint_when_read_fails(self):
+        class CorruptSaver:
+            def __init__(self):
+                self.deleted = []
+
+            def get_tuple(self, _config):
+                raise ValueError("corrupt checkpoint payload includes secret text")
+
+            def delete_thread(self, thread_id):
+                self.deleted.append(thread_id)
+
+        saver = CorruptSaver()
+
+        with self.assertLogs(level="WARNING") as logs:
+            discarded = discard_stale_thread(saver, "session-1", db_revision=2)
+
+        self.assertTrue(discarded)
+        self.assertEqual(saver.deleted, ["session-1"])
+        self.assertNotIn("secret text", " ".join(logs.output))
+
     def test_migrate_sets_up_checkpoint_tables_after_sql_migrations(self):
         import discovery.platform_db as platform_db
 

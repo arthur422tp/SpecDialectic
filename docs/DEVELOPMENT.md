@@ -288,9 +288,14 @@ are present. Checkpoints use the session UUID as
 `thread_id`; the application state in `discovery_sessions` remains
 authoritative. Checkpoint writes and the application transaction are not
 atomic. A failed turn leaves the database snapshot as the source of truth.
-Before each graph invocation, a checkpoint whose committed draft
-revision is older than the database snapshot is deleted and rebuilt from the
-database state.
+The application-level invariant is that the same session/thread must never run
+concurrently, including across replicas. Keep the in-process per-session
+`RLock`; before an Explore graph invocation, PostgreSQL additionally takes a
+transaction-scoped advisory try-lock keyed by the session UUID. A replica that
+cannot take that lock returns HTTP 409 before any model call or checkpoint
+write. Before each graph invocation, a checkpoint whose committed draft
+revision is older than the database snapshot—or whose state cannot be
+deserialized/read—is deleted and rebuilt from the database state.
 
 The platform hot path borrows connections from a `psycopg_pool.ConnectionPool`
 (minimum 0, maximum 16, 5 second wait). One-off CLI commands and the migration
