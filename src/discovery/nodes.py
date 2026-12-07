@@ -5,6 +5,8 @@ from dataclasses import replace
 from http.client import HTTPException
 from typing import get_args
 
+from langgraph.types import Overwrite
+
 from .domain import RequirementItem, RequirementPatch, ReviseItem
 from .export import verification_note
 from .public_lookup import PublicSource
@@ -26,6 +28,17 @@ from .state import (
 )
 
 EXPECTED_FAILURES = (OSError, ValueError, TypeError)
+
+
+def _published_attempts(model) -> dict:
+    """State update published by ``model_step`` (new attempts only)."""
+    update = getattr(model, "attempt_updates", None)
+    if not isinstance(update, dict):
+        return {}
+    attempts = update.get("model_attempts") or []
+    if not attempts:
+        return {}
+    return {"model_attempts": list(attempts)}
 
 
 def model_failure(stage, error):
@@ -96,11 +109,12 @@ def propose_direct(
             raise ValueError("Invalid proposal")
         check_action(proposal.action)
     except EXPECTED_FAILURES as error:
-        return model_failure("propose", error)
+        return {**model_failure("propose", error), **_published_attempts(propose)}
     return {
         "raw_patch": proposal.patch,
         "action": proposal.action,
         "action_warning": proposal.action_warning,
+        **_published_attempts(propose),
     }
 
 
@@ -111,17 +125,17 @@ def chat_reply(
         action = reply(state)
         check_action(action)
     except EXPECTED_FAILURES as error:
-        return model_failure("chat", error)
-    return {"action": action}
+        return {**model_failure("chat", error), **_published_attempts(reply)}
+    return {"action": action, **_published_attempts(reply)}
 
 
 def extract_patch(
     state: DiscoveryGraphState, extract: Callable[[DiscoveryGraphState], object]
 ) -> DiscoveryGraphState:
     try:
-        return {"raw_patch": extract(state)}
+        return {"raw_patch": extract(state), **_published_attempts(extract)}
     except EXPECTED_FAILURES as error:
-        return model_failure("extract", error)
+        return {**model_failure("extract", error), **_published_attempts(extract)}
 
 
 def validate_patch(
@@ -150,8 +164,12 @@ def review_discovery(
         ):
             raise ValueError("Invalid review")
     except EXPECTED_FAILURES as error:
-        return {**inconclusive(f"review: {type(error).__name__}"), **model_failure("review", error)}
-    return {"review": result}
+        return {
+            **inconclusive(f"review: {type(error).__name__}"),
+            **model_failure("review", error),
+            **_published_attempts(review),
+        }
+    return {"review": result, **_published_attempts(review)}
 
 
 def lookup_public_information(
@@ -186,6 +204,7 @@ def repair_recording_gaps(
     if len(state.get("model_attempts", ())) + 2 <= max_attempts and allowed:
         try:
             patch = RequirementPatch.model_validate(repair(state))
+            recorded = _published_attempts(repair)
             seen = set()
             for op in patch.operations:
                 if not isinstance(op, ReviseItem) or op.item_id not in allowed or op.item_id in seen:
@@ -216,18 +235,21 @@ def repair_recording_gaps(
                     rejected_operations=preview.rejected_operations,
                 ),
                 "review": replace(review, findings=tuple(f for f in review.findings if not f.recording_gap)),
+                **recorded,
             }
         except EXPECTED_FAILURES as error:
             warning = f"recording_repair: {type(error).__name__}"
             failure = model_failure("recording_repair", error)
+            recorded = _published_attempts(repair)
             if failure["transient_failure"]:
                 return {**failure, "action_warning": warning,
-                        "review": replace(review, verdict="inconclusive")}
+                        "review": replace(review, verdict="inconclusive"), **recorded}
     else:
         warning = "recording_repair: not_attempted"
+        recorded = {}
     if review.verdict == "converged":
-        return {"review": replace(review, verdict="inconclusive"), "action_warning": warning}
-    return {"action_warning": warning}
+        return {"review": replace(review, verdict="inconclusive"), "action_warning": warning, **recorded}
+    return {"action_warning": warning, **recorded}
 
 
 def plan_and_reply(
@@ -237,8 +259,12 @@ def plan_and_reply(
         action = plan(state)
         check_reviewed_action(action, state["review"], state["preview"])
     except EXPECTED_FAILURES as error:
-        return {**inconclusive(f"plan: {type(error).__name__}", state["review"]), **model_failure("plan", error)}
-    return {"action": action}
+        return {
+            **inconclusive(f"plan: {type(error).__name__}", state["review"]),
+            **model_failure("plan", error),
+            **_published_attempts(plan),
+        }
+    return {"action": action, **_published_attempts(plan)}
 
 
 def inconclusive(error: str, review: Review | None = None) -> DiscoveryGraphState:
@@ -264,7 +290,7 @@ def reset_turn(state: DiscoveryGraphState) -> DiscoveryGraphState:
         "public_sources": None,
         "public_lookup_status": None,
         "scoped_knowledge": None,
-        "model_attempts": [],
+        "model_attempts": Overwrite([]),
     }
 
 

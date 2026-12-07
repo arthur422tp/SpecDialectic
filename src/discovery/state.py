@@ -106,8 +106,16 @@ class ModelAttempt:
 
 
 def merge_model_attempts(left, right):
-    left = left or []
-    right = right or []
+    """Merge attempt updates by id.
+
+    A non-empty ``right`` is appended onto ``left``, skipping ids already
+    present. An empty ``right`` keeps ``left`` — it does not clear the channel.
+    ``reset_turn`` clears with LangGraph ``Overwrite([])``, which bypasses this
+    reducer. Use that (not ``[]``) when a checkpointed turn must start over.
+    """
+    left = list(left or [])
+    if not right:
+        return left
     seen = {attempt.id for attempt in left}
     merged = list(left)
     for attempt in right:

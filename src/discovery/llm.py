@@ -283,7 +283,11 @@ def model_step(
     )
 
     def run(state: DiscoveryGraphState) -> Output:
-        attempts = state["model_attempts"]
+        # New attempts only. Graph nodes copy this into {"model_attempts": [...]}
+        # so the reducer records them. Do not append onto the channel list.
+        recorded: list[ModelAttempt] = []
+        run.attempt_updates = {"model_attempts": recorded}
+        attempts = list(state["model_attempts"])
         context = context_builder(state)
         retry_available = len({attempt.stage for attempt in attempts}) == len(attempts)
         remaining = min(max_attempts, 1 + int(retry_available), MAX_ATTEMPTS - len(attempts))
@@ -322,7 +326,7 @@ def model_step(
             else:
                 return result
             finally:
-                attempts.append(ModelAttempt(
+                recorded.append(ModelAttempt(
                     stage, monotonic() - started, error_type,
                     response.input_tokens if response else None,
                     response.output_tokens if response else None,
@@ -437,6 +441,7 @@ def build_model_br(
     lookup: Callable[[], tuple[PublicSource, ...]] | None = None,
     retrieve: Callable[[str], dict[str, object]] | None = None,
     configurable_retrieve: bool = False,
+    checkpointer=None,
 ) -> DiscoveryGraph:
     topic = getattr(lookup, "topic", None)
     if not isinstance(topic, str):
@@ -488,6 +493,7 @@ def build_model_br(
             model, "plan", f"{DISCUSS}\n\n{ACTION_MODE}\n\n{PLAN}{lookup_plan}", ActionOutput, parse_action,
         ),
         control_intent=control_intent,
+        checkpointer=checkpointer,
     )
 
 
