@@ -374,6 +374,7 @@ is one-shot and has no restart policy.
 
 `./scripts/backup-postgres.sh` writes a timestamped dump to
 `backups/dialectic-YYYYMMDD-HHMMSS.sql.gz`. That directory is gitignored.
+Dumps use `pg_dump --clean --if-exists`, so they include `DROP` statements and a restore can replace an existing schema.
 Keep `PLATFORM_SETTINGS_KEY` in a separate store from these files. A dump
 without the key cannot decrypt the saved API key.
 

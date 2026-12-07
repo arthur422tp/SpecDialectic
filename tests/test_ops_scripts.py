@@ -50,6 +50,8 @@ class OpsScriptsTests(unittest.TestCase):
     def test_backup_script_contract(self):
         text = (ROOT / "scripts" / "backup-postgres.sh").read_text()
         self.assertIn("pg_dump", text)
+        self.assertIn("--clean", text)
+        self.assertIn("--if-exists", text)
         self.assertIn("gzip", text)
         self.assertIn("backups/dialectic-", text)
 
@@ -58,6 +60,8 @@ class OpsScriptsTests(unittest.TestCase):
         self.assertIn("--yes", text)
         self.assertIn("Refusing to restore without --yes", text)
         self.assertIn("docker compose exec -T db psql", text)
+        self.assertIn("--single-transaction", text)
+        self.assertIn("Refusing to restore more than one file", text)
 
     def test_backups_dir_gitignored(self):
         text = (ROOT / ".gitignore").read_text()
@@ -77,6 +81,25 @@ class OpsScriptsTests(unittest.TestCase):
             )
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("without --yes", (proc.stdout + proc.stderr).lower())
+
+    def test_restore_refuses_more_than_one_file(self):
+        restore = ROOT / "scripts" / "restore-postgres.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for name in ("a.sql.gz", "b.sql.gz"):
+                fixture = Path(tmp) / name
+                with gzip.open(fixture, "wb") as handle:
+                    handle.write(b"SELECT 1;\n")
+                paths.append(str(fixture))
+            proc = subprocess.run(
+                ["/bin/bash", str(restore), "--yes", *paths],
+                capture_output=True,
+                text=True,
+                check=False,
+                env={"PATH": tmp},
+            )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("more than one file", (proc.stdout + proc.stderr).lower())
 
 
 if __name__ == "__main__":
