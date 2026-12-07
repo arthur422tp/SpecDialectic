@@ -40,6 +40,7 @@ function render(review) {
     if (!items.length) continue;
     const title = document.createElement("h2");
     title.textContent = label;
+    if (label === "待釐清的事項") title.className = "draft-open";
     const list = document.createElement("ul");
     for (const item of items) {
       const row = document.createElement("li");
