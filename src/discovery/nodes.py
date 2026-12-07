@@ -5,6 +5,8 @@ from dataclasses import replace
 from http.client import HTTPException
 from typing import get_args
 
+from langgraph.types import Overwrite
+
 from .domain import RequirementItem, RequirementPatch, ReviseItem
 from .export import verification_note
 from .public_lookup import PublicSource
@@ -26,6 +28,18 @@ from .state import (
 )
 
 EXPECTED_FAILURES = (OSError, ValueError, TypeError)
+
+
+def _published_attempts(model) -> dict:
+    """State update published by ``model_step`` (new attempts only)."""
+    get_update = getattr(model, "get_attempt_updates", None)
+    update = get_update() if callable(get_update) else None
+    if not isinstance(update, dict):
+        return {}
+    attempts = update.get("model_attempts") or []
+    if not attempts:
+        return {}
+    return {"model_attempts": list(attempts)}
 
 
 def model_failure(stage, error):
@@ -96,11 +110,12 @@ def propose_direct(
             raise ValueError("Invalid proposal")
         check_action(proposal.action)
     except EXPECTED_FAILURES as error:
-        return model_failure("propose", error)
+        return {**model_failure("propose", error), **_published_attempts(propose)}
     return {
         "raw_patch": proposal.patch,
         "action": proposal.action,
         "action_warning": proposal.action_warning,
+        **_published_attempts(propose),
     }
 
 
@@ -111,17 +126,17 @@ def chat_reply(
         action = reply(state)
         check_action(action)
     except EXPECTED_FAILURES as error:
-        return model_failure("chat", error)
-    return {"action": action}
+        return {**model_failure("chat", error), **_published_attempts(reply)}
+    return {"action": action, **_published_attempts(reply)}
 
 
 def extract_patch(
     state: DiscoveryGraphState, extract: Callable[[DiscoveryGraphState], object]
 ) -> DiscoveryGraphState:
     try:
-        return {"raw_patch": extract(state)}
+        return {"raw_patch": extract(state), **_published_attempts(extract)}
     except EXPECTED_FAILURES as error:
-        return model_failure("extract", error)
+        return {**model_failure("extract", error), **_published_attempts(extract)}
 
 
 def validate_patch(
@@ -150,8 +165,12 @@ def review_discovery(
         ):
             raise ValueError("Invalid review")
     except EXPECTED_FAILURES as error:
-        return {**inconclusive(f"review: {type(error).__name__}"), **model_failure("review", error)}
-    return {"review": result}
+        return {
+            **inconclusive(f"review: {type(error).__name__}"),
+            **model_failure("review", error),
+            **_published_attempts(review),
+        }
+    return {"review": result, **_published_attempts(review)}
 
 
 def lookup_public_information(
@@ -186,6 +205,7 @@ def repair_recording_gaps(
     if len(state.get("model_attempts", ())) + 2 <= max_attempts and allowed:
         try:
             patch = RequirementPatch.model_validate(repair(state))
+            recorded = _published_attempts(repair)
             seen = set()
             for op in patch.operations:
                 if not isinstance(op, ReviseItem) or op.item_id not in allowed or op.item_id in seen:
@@ -216,18 +236,21 @@ def repair_recording_gaps(
                     rejected_operations=preview.rejected_operations,
                 ),
                 "review": replace(review, findings=tuple(f for f in review.findings if not f.recording_gap)),
+                **recorded,
             }
         except EXPECTED_FAILURES as error:
             warning = f"recording_repair: {type(error).__name__}"
             failure = model_failure("recording_repair", error)
+            recorded = _published_attempts(repair)
             if failure["transient_failure"]:
                 return {**failure, "action_warning": warning,
-                        "review": replace(review, verdict="inconclusive")}
+                        "review": replace(review, verdict="inconclusive"), **recorded}
     else:
         warning = "recording_repair: not_attempted"
+        recorded = {}
     if review.verdict == "converged":
-        return {"review": replace(review, verdict="inconclusive"), "action_warning": warning}
-    return {"action_warning": warning}
+        return {"review": replace(review, verdict="inconclusive"), "action_warning": warning, **recorded}
+    return {"action_warning": warning, **recorded}
 
 
 def plan_and_reply(
@@ -237,8 +260,12 @@ def plan_and_reply(
         action = plan(state)
         check_reviewed_action(action, state["review"], state["preview"])
     except EXPECTED_FAILURES as error:
-        return {**inconclusive(f"plan: {type(error).__name__}", state["review"]), **model_failure("plan", error)}
-    return {"action": action}
+        return {
+            **inconclusive(f"plan: {type(error).__name__}", state["review"]),
+            **model_failure("plan", error),
+            **_published_attempts(plan),
+        }
+    return {"action": action, **_published_attempts(plan)}
 
 
 def inconclusive(error: str, review: Review | None = None) -> DiscoveryGraphState:
@@ -247,6 +274,25 @@ def inconclusive(error: str, review: Review | None = None) -> DiscoveryGraphStat
     if review is not None:
         state["review_before_plan_failure"] = review
     return state
+
+
+def reset_turn(state: DiscoveryGraphState) -> DiscoveryGraphState:
+    return {
+        "error": None,
+        "review": None,
+        "preview": None,
+        "action": None,
+        "action_warning": None,
+        "raw_patch": None,
+        "committed_outcome": None,
+        "response": None,
+        "transient_failure": None,
+        "review_before_plan_failure": None,
+        "public_sources": None,
+        "public_lookup_status": None,
+        "scoped_knowledge": None,
+        "model_attempts": Overwrite([]),
+    }
 
 
 def pause_reply(state: DiscoveryGraphState) -> DiscoveryGraphState:
@@ -265,7 +311,7 @@ def fallback(state: DiscoveryGraphState) -> DiscoveryGraphState:
         return {"action": Action("已保留你的訊息。服務暫時無法回應，你可以直接繼續對話。", mode="defer")}
     if str(state.get("action_warning") or "").startswith("recording_repair:"):
         return {"action": Action("這輪有已回答的問題尚未同步到草稿。你的回答已保留，不需要重答。", mode="defer")}
-    if "preview" in state:
+    if state.get("preview") is not None:
         return {
             "action": Action(
                 "The next discussion step is uncertain. The draft can still be exported.",
@@ -283,7 +329,7 @@ def commit_turn(
     state: DiscoveryGraphState, sessions: dict[str, Session]
 ) -> DiscoveryGraphState:
     base = state["base"]
-    preview = state.get("preview", Preview(base.items))
+    preview = state.get("preview") or Preview(base.items)
     action = state["action"]
     review = state.get("review")
     user_message = state["user_message"]
@@ -303,7 +349,7 @@ def commit_turn(
         review.verdict == "inconclusive" and not state.get("transient_failure")
     )):
         status = "paused"
-    elif event is not None or ("error" in state and not state.get("transient_failure")) or action.mode == "stop":
+    elif event is not None or (bool(state.get("error")) and not state.get("transient_failure")) or action.mode == "stop":
         status = "paused"
         if (
             event is not None
@@ -332,7 +378,7 @@ def commit_turn(
         turn_id,
         len(messages) + 1,
         is_control=event is not None,
-        public_sources=state.get("public_sources", ()),
+        public_sources=state.get("public_sources") or (),
     )
     messages += (assistant_message,)
     questions = base.questions
@@ -396,7 +442,7 @@ def commit_turn(
     sessions[state["session_id"]] = Session(
         snapshot, outcome, event or session.last_control_event
     )
-    return {"committed_outcome": outcome}
+    return {"committed_outcome": outcome, "committed_revision": revision}
 
 
 def render_response(state: DiscoveryGraphState) -> DiscoveryGraphState:

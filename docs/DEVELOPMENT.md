@@ -281,6 +281,40 @@ and keep it beside database backups: a backup without this key cannot
 recover the API key. Restrict access to the database, the key, and backups.
 Environment settings override the saved configuration when provided.
 
+The migration command also runs `PostgresSaver.setup()` after the application
+SQL migrations. The platform enables durable LangGraph checkpoints whenever
+the standard `PGHOST`/`PGPORT`/`PGUSER`/`PGPASSWORD`/`PGDATABASE` variables
+are present. Checkpoints use the session UUID as
+`thread_id`; the application state in `discovery_sessions` remains
+authoritative. Checkpoint writes and the application transaction are not
+atomic. A failed turn leaves the database snapshot as the source of truth.
+The application-level invariant is that the same session/thread must never run
+concurrently, including across replicas. Keep the in-process per-session
+`RLock`; before an Explore graph invocation, PostgreSQL additionally takes a
+transaction-scoped advisory try-lock keyed by the session UUID. A replica that
+cannot take that lock returns HTTP 409 before any model call or checkpoint
+write. Before each graph invocation, a checkpoint whose committed draft
+revision is older than the database snapshot—or whose state cannot be
+deserialized/read—is deleted and rebuilt from the database state.
+
+The platform hot path borrows connections from a `psycopg_pool.ConnectionPool`
+(minimum 0, maximum 16, 5 second wait). One-off CLI commands and the migration
+job open short-lived connections. LangGraph uses a separate autocommit pool
+with the same size limits so checkpoint I/O does not share the application
+transaction. If that pool is exhausted or PostgreSQL is briefly unavailable,
+the request returns HTTP 503. Explore does not hold `FOR UPDATE` across the
+model call; the write compares `state_version` and returns HTTP 409 when
+another turn already committed.
+
+Checkpoint deserialization uses an explicit project-type allowlist and is
+covered with `LANGGRAPH_STRICT_MSGPACK=true`. `PostgresSaver.setup()` runs only
+inside the migration command, after application SQL, so app replicas do not
+race to create checkpoint tables. When permanently deleting a
+session, call `PostgresSaver.delete_thread(str(session_id))`; operators may use
+the same call to prune abandoned checkpoint threads. There is no scheduled
+prune job. Do not copy connection
+strings or checkpoint payloads into logs.
+
 Start Compose with the first command below. The remaining commands create the workspace and two accounts.
 
 ```sh

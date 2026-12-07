@@ -1,7 +1,8 @@
 """State contracts for single-turn discovery."""
 
-from dataclasses import dataclass
-from typing import Literal, TypedDict
+from dataclasses import dataclass, field
+from typing import Annotated, Literal, TypedDict
+from uuid import uuid4
 
 from .control import SessionControlEvent
 from .public_lookup import PublicSource
@@ -101,6 +102,27 @@ class ModelAttempt:
     output_tokens: int | None = None
     http_status: int | None = None
     error_detail: str | None = None
+    id: str = field(default_factory=lambda: uuid4().hex)
+
+
+def merge_model_attempts(left, right):
+    """Merge attempt updates by id.
+
+    A non-empty ``right`` is appended onto ``left``, skipping ids already
+    present. An empty ``right`` keeps ``left`` — it does not clear the channel.
+    ``reset_turn`` clears with LangGraph ``Overwrite([])``, which bypasses this
+    reducer. Use that (not ``[]``) when a checkpointed turn must start over.
+    """
+    left = list(left or [])
+    if not right:
+        return left
+    seen = {attempt.id for attempt in left}
+    merged = list(left)
+    for attempt in right:
+        if attempt.id not in seen:
+            merged.append(attempt)
+            seen.add(attempt.id)
+    return merged
 
 
 @dataclass(frozen=True)
@@ -146,6 +168,7 @@ class Session:
 class DiscoveryGraphState(TypedDict, total=False):
     session_id: str
     turn_id: str
+    committed_revision: int
     control_event: SessionControlEvent | None
     user_message: Message | None
     base: Snapshot
@@ -164,4 +187,4 @@ class DiscoveryGraphState(TypedDict, total=False):
     transient_failure: bool
     committed_outcome: TurnOutcome
     response: str
-    model_attempts: list[ModelAttempt]
+    model_attempts: Annotated[list[ModelAttempt], merge_model_attempts]

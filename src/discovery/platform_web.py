@@ -11,16 +11,18 @@ from contextlib import contextmanager
 from dataclasses import replace
 from http.cookies import CookieError, SimpleCookie
 from ipaddress import ip_address
-from threading import BoundedSemaphore, Thread
+from threading import BoundedSemaphore, Lock, RLock, Thread
 from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.types.json import Jsonb
+from psycopg_pool import PoolTimeout
 from pydantic import TypeAdapter
 
+from .checkpointing import discard_stale_thread, platform_checkpoint_saver
 from .errors import UserInputError
 from .export import render_draft
-from .llm import build_web_graph
+from .llm import build_web_graph, get_or_build_graph
 from .model_setup import environment_model, make_model, model_settings, session_strategy
 from .settings_crypto import decrypt_model_settings, encrypt_model_settings
 from .platform_db import (
@@ -45,13 +47,18 @@ DUMMY_PASSWORD_HASH = password_hash(secrets.token_hex(32))
 
 
 def restore_state(row):
-    if row["state_version"] != SESSION_VERSION:
+    # state_version is the optimistic write counter. SESSION_VERSION is the oldest blob we can read.
+    version = row["state_version"]
+    if type(version) is not int or version < SESSION_VERSION:
         raise ValueError("Unsupported persisted session version")
     return SESSION.validate_python(row["state"]) if row["state"] is not None else Session()
 
 
 class PlatformServer(BoundedHTTPServer):
-    def __init__(self, address, *, origin, model, lookup=None, strategy="b", trusted_proxy=None, setup_token=None):
+    def __init__(
+        self, address, *, origin, model, lookup=None, strategy="b",
+        trusted_proxy=None, setup_token=None, checkpointer=None,
+    ):
         if strategy not in ("b", "br"):
             raise ValueError("DISCOVERY_WEB_STRATEGY must be b or br")
         self.strategy = strategy
@@ -61,6 +68,10 @@ class PlatformServer(BoundedHTTPServer):
         self.origin = origin
         self.model = model
         self.lookup = lookup
+        self.checkpointer = checkpointer
+        self.graphs = {}
+        self.session_graph_locks = {}
+        self._session_graph_locks_guard = Lock()
         self.setup_token = setup_token
         self.rd_graph = build_rd_reply_graph(self.complete)
         super().__init__(address, PlatformHandler)
@@ -71,6 +82,24 @@ class PlatformServer(BoundedHTTPServer):
             raise UserInputError("請先完成模型設定。")
         return self.model.complete(*args)
 
+    def graph_for(self, strategy):
+        return get_or_build_graph(
+            self.graphs, strategy,
+            lambda name: build_web_graph(
+                name, self.complete, lookup=self.lookup, configurable_retrieve=True,
+                checkpointer=self.checkpointer,
+            ),
+        )
+
+    def lock_for_session(self, session_id):
+        key = str(session_id)
+        with self._session_graph_locks_guard:
+            lock = self.session_graph_locks.get(key)
+            if lock is None:
+                lock = RLock()
+                self.session_graph_locks[key] = lock
+            return lock
+
 
 class HealthHandler(PilotHandler):
     def do_GET(self):
@@ -80,7 +109,7 @@ class HealthHandler(PilotHandler):
         try:
             with connect() as db:
                 db.execute("SELECT 1 FROM login_limits LIMIT 0")
-        except psycopg.Error:
+        except (psycopg.Error, PoolTimeout):
             self.send_json(503, {"ok": False})
         else:
             self.send_json(200, {"ok": True})
@@ -166,7 +195,7 @@ class PlatformHandler(HealthHandler):
         except UserInputError as error:
             self.send_json(400, {"error": str(error)})
             return
-        except psycopg.Error:
+        except (psycopg.Error, PoolTimeout):
             self.send_json(503, {"error": "暫時無法儲存設定，請稍後再試。"})
             return
         if saved is None:
@@ -228,7 +257,7 @@ class PlatformHandler(HealthHandler):
             self.send_json(409, {"error": "場次正在處理另一個操作，請稍後再試。"})
         except psycopg.IntegrityError:
             self.send_json(409, {"error": "資料重複或成員資格已變更。"})
-        except psycopg.Error:
+        except (psycopg.Error, PoolTimeout):
             self.send_json(503, {"error": "資料庫暫時無法處理，請稍後再試。"})
 
     def perform(self, db, action, data):
@@ -308,16 +337,35 @@ class PlatformHandler(HealthHandler):
         if action in ("wiki_view", "wiki_download", "wiki_save") and data.get("scope") != "session":
             return self.shared_wiki(db, user, action, data)
         session_id = UUID(str(data.get("id")))
-        lock = " FOR UPDATE OF s NOWAIT" if action in ("explore", "handoff", "rd_submit") else ""
-        row = db.execute(
-            """SELECT s.* FROM discovery_sessions s JOIN project_members m
-               ON (m.project_id, m.account_id) = (s.project_id, %s)
-               WHERE s.id = %s AND %s IN (s.requester_id, s.rd_id)""" + lock,
-            (user, session_id, user),
-        ).fetchone()
-        if row is None:
-            return 404, {"error": "找不到這個場次。"}, {}
-        return self.session_action(db, row, user, action, data)
+        # In-memory graph lock stays across explore. The row lock does not:
+        # explore reads without FOR UPDATE and writes with state_version CAS.
+        graph_lock = (
+            self.server.lock_for_session(session_id)
+            if action in ("view", "explore", "handoff") else None
+        )
+        if graph_lock is not None:
+            graph_lock.acquire()
+        try:
+            if action == "explore":
+                acquired = db.execute(
+                    "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS acquired",
+                    (str(session_id),),
+                ).fetchone()
+                if not acquired["acquired"]:
+                    return 409, {"error": "場次正在處理另一個操作，請稍後再試。"}, {}
+            lock = " FOR UPDATE OF s NOWAIT" if action in ("handoff", "rd_submit") else ""
+            row = db.execute(
+                """SELECT s.* FROM discovery_sessions s JOIN project_members m
+                   ON (m.project_id, m.account_id) = (s.project_id, %s)
+                   WHERE s.id = %s AND %s IN (s.requester_id, s.rd_id)""" + lock,
+                (user, session_id, user),
+            ).fetchone()
+            if row is None:
+                return 404, {"error": "找不到這個場次。"}, {}
+            return self.session_action(db, row, user, action, data)
+        finally:
+            if graph_lock is not None:
+                graph_lock.release()
 
     def home(self, db, account):
         user = account["id"]
@@ -520,50 +568,68 @@ class PlatformHandler(HealthHandler):
         if action not in ("view", "explore", "handoff"):
             return 403, {"error": "需求方只能操作探索與交接。"}, {}
         strategy = row["strategy"] or self.server.strategy
-        graph = build_web_graph(
-            strategy, self.server.complete, lookup=self.server.lookup,
-            retrieve=lambda text: self.retrieve_knowledge(db, row, text),
-        )
-        pilot = PilotSession(graph, io.StringIO(), strategy=strategy)
-        pilot.id = str(session_id)
-        graph.restore_session(pilot.id, restore_state(row))
-        pilot.lookup_offer = row["lookup_offer"] if strategy == "br" else None
-        if handoff:
-            pilot.handoff = self.materialize_handoff(handoff)
-        if action == "handoff" and not handoff:
-            snapshot = graph.export_snapshot(pilot.id)
-            if not snapshot.items or data.get("revision") != snapshot.revision:
-                raise UserInputError("請先查看目前的草稿版本。")
-            pilot.handoff = Handoff.create(snapshot.revision, render_draft(snapshot), snapshot.items)
-            db.execute(
-                "INSERT INTO handoffs (session_id, submitted_revision, draft, items) VALUES (%s, %s, %s, %s)",
-                (session_id, snapshot.revision, pilot.handoff.draft,
-                 Jsonb([item.model_dump(mode="json") for item in snapshot.items])),
-            )
-        if action == "explore":
-            command = data.get("command")
-            if not isinstance(command, dict):
-                raise UserInputError("請提供探索操作。")
-            before = graph.export_snapshot(pilot.id)
-            pilot.apply(command)
-            after = graph.export_snapshot(pilot.id)
-            if after.revision != before.revision:
-                changed = tuple(item for item in after.items if item not in before.items)
-                self.record_wiki(db, session_id, after.revision, "draft",
-                                 render_draft(replace(after, items=changed)))
-            db.execute(
-                "UPDATE discovery_sessions SET state = %s, state_version = %s, lookup_offer = %s, updated_at = now() WHERE id = %s",
-                (Jsonb(SESSION.dump_python(graph.export_session(pilot.id), mode="json")), SESSION_VERSION, pilot.lookup_offer, session_id),
-            )
-            if command.get("action") == "review_decision":
-                db.execute("UPDATE handoffs SET decision = %s WHERE session_id = %s",
-                           (pilot.handoff.decision, session_id))
-                label = "已採納 RD 回覆" if pilot.handoff.decision == "accepted" else "已退回 RD 回覆"
-                self.record_wiki(db, session_id, pilot.handoff.revision, "disposition", label)
-        view = pilot.view()
-        if view["handoff"]:
-            view["handoff"]["invite"] = f"/rd?session={session_id}"
-        return 200, view, {}
+        graph = self.server.graph_for(strategy)
+        key = str(session_id)
+        lock = self.server.lock_for_session(key)
+        lock.acquire()
+        try:
+            pilot = PilotSession(graph, io.StringIO(), strategy=strategy)
+            pilot.id = key
+            restored = restore_state(row)
+            if action == "explore" and self.server.checkpointer is not None:
+                discard_stale_thread(
+                    self.server.checkpointer,
+                    key,
+                    restored.snapshot.revision,
+                )
+            graph.restore_session(pilot.id, restored)
+            pilot.lookup_offer = row["lookup_offer"] if strategy == "br" else None
+            if handoff:
+                pilot.handoff = self.materialize_handoff(handoff)
+            if action == "handoff" and not handoff:
+                snapshot = graph.export_snapshot(pilot.id)
+                if not snapshot.items or data.get("revision") != snapshot.revision:
+                    raise UserInputError("請先查看目前的草稿版本。")
+                pilot.handoff = Handoff.create(snapshot.revision, render_draft(snapshot), snapshot.items)
+                db.execute(
+                    "INSERT INTO handoffs (session_id, submitted_revision, draft, items) VALUES (%s, %s, %s, %s)",
+                    (session_id, snapshot.revision, pilot.handoff.draft,
+                     Jsonb([item.model_dump(mode="json") for item in snapshot.items])),
+                )
+            if action == "explore":
+                command = data.get("command")
+                if not isinstance(command, dict):
+                    raise UserInputError("請提供探索操作。")
+                before = graph.export_snapshot(pilot.id)
+                pilot.apply(command, retrieve=lambda text: self.retrieve_knowledge(db, row, text))
+                after = graph.export_snapshot(pilot.id)
+                if after.revision != before.revision:
+                    changed = tuple(item for item in after.items if item not in before.items)
+                    self.record_wiki(db, session_id, after.revision, "draft",
+                                     render_draft(replace(after, items=changed)))
+                expected = row["state_version"]
+                updated = db.execute(
+                    "UPDATE discovery_sessions SET state = %s, state_version = %s, lookup_offer = %s, updated_at = now() WHERE id = %s AND state_version = %s",
+                    (Jsonb(SESSION.dump_python(graph.export_session(pilot.id), mode="json")),
+                     expected + 1, pilot.lookup_offer, session_id, expected),
+                )
+                if getattr(updated, "rowcount", None) == 0:
+                    db.rollback()
+                    return 409, {"error": "場次正在處理另一個操作，請稍後再試。"}, {}
+                if command.get("action") == "review_decision":
+                    db.execute("UPDATE handoffs SET decision = %s WHERE session_id = %s",
+                               (pilot.handoff.decision, session_id))
+                    label = "已採納 RD 回覆" if pilot.handoff.decision == "accepted" else "已退回 RD 回覆"
+                    self.record_wiki(db, session_id, pilot.handoff.revision, "disposition", label)
+            view = pilot.view()
+            if view["handoff"]:
+                view["handoff"]["invite"] = f"/rd?session={session_id}"
+            return 200, view, {}
+        finally:
+            try:
+                graph._sessions.pop(key, None)
+            finally:
+                lock.release()
 
     @staticmethod
     def materialize_handoff(row):
@@ -598,7 +664,7 @@ def migrate_plaintext_model_settings():
         plain = decrypt_model_settings(stored)
         if plain.get("api_key"):
             _store_encrypted_model_settings(plain)
-    except psycopg.Error:
+    except (psycopg.Error, PoolTimeout):
         logging.error("Could not migrate plaintext platform model settings")
         raise RuntimeError("Could not migrate plaintext platform model settings") from None
     except UserInputError as error:
@@ -617,8 +683,8 @@ def load_stored_model():
         if "api_key" in record["settings"] and plain.get("api_key"):
             _store_encrypted_model_settings(plain)
         return model, False
-    except (UserInputError, psycopg.Error) as error:
-        if isinstance(error, psycopg.Error):
+    except (UserInputError, psycopg.Error, PoolTimeout) as error:
+        if isinstance(error, (psycopg.Error, PoolTimeout)):
             logging.error("Stored model settings need repair: plaintext migration failed")
         else:
             logging.error("Stored model settings need repair: %s", error)
@@ -647,9 +713,10 @@ def main():
         migrate_plaintext_model_settings()
     setup_token = secrets.token_urlsafe(24) if model is None and not repair else None
     address = (os.getenv("PLATFORM_BIND", "127.0.0.1"), int(os.getenv("PLATFORM_PORT", "8766")))
-    with PlatformServer(
+    with platform_checkpoint_saver() as checkpointer, PlatformServer(
         address, origin=origin, model=model, lookup=lookup,
         strategy=strategy, trusted_proxy=trusted_proxy, setup_token=setup_token,
+        checkpointer=checkpointer,
     ) as server, platform_health_server(int(os.getenv("PLATFORM_HEALTH_PORT", "8767"))):
         print(f"Platform available at {origin}", flush=True)
         if setup_token:

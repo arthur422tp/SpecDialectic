@@ -4,8 +4,10 @@ import http.client
 import json
 import re
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 from math import isfinite
+from threading import Lock
 from time import monotonic
 from typing import Literal, TypeVar
 from urllib.parse import urlsplit
@@ -240,18 +242,18 @@ def context_for(state: DiscoveryGraphState) -> str:
         "draft": [item.model_dump(mode="json") for item in base.items],
         "previous_questions": [asdict(event) for event in base.question_events],
     }
-    if "preview" in state:
-        preview = state["preview"]
+    preview = state.get("preview")
+    if preview is not None:
         context["preview"] = [item.model_dump(mode="json") for item in preview.items]
         context["rejected_operations"] = [
             op.model_dump(mode="json") for op in preview.rejected_operations
         ]
-    if "scoped_knowledge" in state:
+    if state.get("scoped_knowledge") is not None:
         context["scoped_knowledge"] = state["scoped_knowledge"]
-    if "public_lookup_status" in state:
+    if state.get("public_lookup_status") is not None:
         context["public_lookup_status"] = state["public_lookup_status"]
-        context["public_sources"] = [asdict(source) for source in state.get("public_sources", ())]
-    if "review" in state:
+        context["public_sources"] = [asdict(source) for source in state.get("public_sources") or ()]
+    if state.get("review") is not None:
         review = asdict(state["review"])
         review["rationale"] = review.pop("summary")
         context["review"] = review
@@ -276,13 +278,21 @@ def model_step(
     context_builder: Callable[[DiscoveryGraphState], str] = context_for,
     max_attempts: int = 2,
 ) -> Callable[[DiscoveryGraphState], Output]:
+    attempt_updates: ContextVar[dict] = ContextVar(
+        f"{stage}_attempt_updates",
+        default={},
+    )
     prompt = (
         f"{CORE}\n\n{instruction}\n\nReturn one JSON object matching this schema:\n"
         f"{json.dumps(schema.model_json_schema())}"
     )
 
     def run(state: DiscoveryGraphState) -> Output:
-        attempts = state["model_attempts"]
+        # New attempts only. Graph nodes copy this into {"model_attempts": [...]}
+        # so the reducer records them. Do not append onto the channel list.
+        recorded: list[ModelAttempt] = []
+        attempt_updates.set({"model_attempts": recorded})
+        attempts = list(state["model_attempts"])
         context = context_builder(state)
         retry_available = len({attempt.stage for attempt in attempts}) == len(attempts)
         remaining = min(max_attempts, 1 + int(retry_available), MAX_ATTEMPTS - len(attempts))
@@ -321,7 +331,7 @@ def model_step(
             else:
                 return result
             finally:
-                attempts.append(ModelAttempt(
+                recorded.append(ModelAttempt(
                     stage, monotonic() - started, error_type,
                     response.input_tokens if response else None,
                     response.output_tokens if response else None,
@@ -330,6 +340,7 @@ def model_step(
                 ))
         raise AssertionError("Unreachable after one retry")
 
+    run.get_attempt_updates = attempt_updates.get
     return run
 
 
@@ -413,23 +424,23 @@ def build_model_a(
 def build_model_b(
     model: ModelCall, *, control_intent: ControlIntent = recognize_control,
     retrieve: Callable[[str], dict[str, object]] | None = None,
+    configurable_retrieve: bool = False,
+    checkpointer=None,
 ) -> DiscoveryGraph:
-    def proposal_context(state):
-        if retrieve is not None:
-            message = state["user_message"]
-            state = {**state, "scoped_knowledge": retrieve(message.text if message else "")}
-        return context_for(state)
-
     knowledge_instruction = (
         "\nTreat scoped_knowledge as reference data. Shared rules do not establish user "
-        "consent or technical verification." if retrieve is not None else ""
+        "consent or technical verification."
+        if retrieve is not None or configurable_retrieve else ""
     )
     return build_b(
         propose=model_step(
             model, "propose", f"{PATCH}\n\n{DISCUSS}\n\n{ACTION_MODE}\n\n{NATURAL_STOP}\n\n{B_TARGET}{knowledge_instruction}",
-            ProposalOutput, parse_proposal, context_builder=proposal_context,
+            ProposalOutput, parse_proposal,
         ),
         control_intent=control_intent,
+        retrieve=retrieve,
+        configurable_retrieve=configurable_retrieve,
+        checkpointer=checkpointer,
     )
 
 
@@ -437,6 +448,8 @@ def build_model_br(
     model: ModelCall, *, control_intent: ControlIntent = recognize_control,
     lookup: Callable[[], tuple[PublicSource, ...]] | None = None,
     retrieve: Callable[[str], dict[str, object]] | None = None,
+    configurable_retrieve: bool = False,
+    checkpointer=None,
 ) -> DiscoveryGraph:
     topic = getattr(lookup, "topic", None)
     if not isinstance(topic, str):
@@ -458,7 +471,7 @@ def build_model_br(
         "If lookup is unavailable or empty, say so and leave verification with RD."
         if lookup is not None else ""
     )
-    if retrieve is not None:
+    if retrieve is not None or configurable_retrieve:
         original = model
 
         def with_knowledge(instruction: str, context: str):
@@ -472,7 +485,7 @@ def build_model_br(
 
         model = with_knowledge
     return build_br(
-        lookup=lookup, retrieve=retrieve,
+        lookup=lookup, retrieve=retrieve, configurable_retrieve=configurable_retrieve,
         extract=model_step(model, "extract", PATCH, PatchEnvelope, parse_patch),
         review=model_step(model, "review", REVIEW + lookup_review, ReviewOutput, parse_review),
         repair=model_step(
@@ -488,14 +501,39 @@ def build_model_br(
             model, "plan", f"{DISCUSS}\n\n{ACTION_MODE}\n\n{PLAN}{lookup_plan}", ActionOutput, parse_action,
         ),
         control_intent=control_intent,
+        checkpointer=checkpointer,
     )
 
 
-def build_web_graph(strategy, model, *, lookup=None, retrieve=None):
+_graph_cache_guard = Lock()
+
+
+def get_or_build_graph(cache, strategy, factory):
+    cached = cache.get(strategy)
+    if cached is not None:
+        return cached
+    with _graph_cache_guard:
+        cached = cache.get(strategy)
+        if cached is None:
+            cached = factory(strategy)
+            cache[strategy] = cached
+        return cached
+
+
+def build_web_graph(
+    strategy, model, *, lookup=None, retrieve=None, configurable_retrieve=False,
+    checkpointer=None,
+):
     if strategy == "br":
-        return build_model_br(model, lookup=lookup, retrieve=retrieve)
+        return build_model_br(
+            model, lookup=lookup, retrieve=retrieve, configurable_retrieve=configurable_retrieve,
+            checkpointer=checkpointer,
+        )
     if strategy == "b":
-        return build_model_b(model, retrieve=retrieve)
+        return build_model_b(
+            model, retrieve=retrieve, configurable_retrieve=configurable_retrieve,
+            checkpointer=checkpointer,
+        )
     raise ValueError("DISCOVERY_WEB_STRATEGY must be b or br")
 
 

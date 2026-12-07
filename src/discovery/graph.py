@@ -1,10 +1,11 @@
-"""Compile the B and B+R per-turn graphs without a checkpointer."""
+"""Compile B and B+R per-turn graphs (one run per turn; optional checkpointer)."""
 
 from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 from uuid import uuid4
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 
 from . import nodes
@@ -37,10 +38,14 @@ class DiscoveryGraph:
         builder: StateGraph,
         sessions: dict[str, Session],
         control_intent: ControlIntent,
+        checkpointer=None,
     ):
-        self.graph = builder.compile()
+        self.graph = builder.compile(
+            **({} if checkpointer is None else {"checkpointer": checkpointer})
+        )
         self._sessions = sessions
         self._control_intent = control_intent
+        self._checkpointer = checkpointer
 
     def turn(
         self,
@@ -49,6 +54,7 @@ class DiscoveryGraph:
         *,
         command: TurnCommand = "message",
         lookup_turn_id: str | None = None,
+        configurable: dict | None = None,
     ) -> TurnOutcome:
         if lookup_turn_id is not None:
             session = self._sessions.get(session_id, Session())
@@ -87,16 +93,21 @@ class DiscoveryGraph:
         elif command != "message":
             source = "experiment" if command == "budget_stop" else "command"
             event = SessionControlEvent(command, source)
-        state = self.graph.invoke(
-            {
-                "session_id": session_id,
-                "turn_id": turn_id,
-                "control_event": event,
-                "user_message": user_message,
-                "model_attempts": [],
-                "public_lookup_approved": lookup_turn_id is not None,
-            }
+        payload = {
+            "session_id": session_id,
+            "turn_id": turn_id,
+            "control_event": event,
+            "user_message": user_message,
+            "model_attempts": [],
+            "public_lookup_approved": lookup_turn_id is not None,
+        }
+        extra = dict(configurable or {})
+        config = (
+            {"configurable": {**extra, "thread_id": str(session_id)}}
+            if self._checkpointer is not None or extra
+            else None
         )
+        state = self.graph.invoke(payload, config)
         return state["committed_outcome"]
 
     def export_session(self, session_id: str) -> Session:
@@ -153,6 +164,7 @@ def common_graph(
 
     builder = StateGraph(DiscoveryGraphState)
     builder.add_node("load_context", load_context)
+    builder.add_node("reset_turn", nodes.reset_turn)
     if validate is not None:
         builder.add_node("validate_patch", partial(nodes.validate_patch, validate=validate))
     builder.add_node("pause", nodes.pause_reply)
@@ -160,6 +172,7 @@ def common_graph(
     builder.add_node("commit_turn", partial(nodes.commit_turn, sessions=sessions))
     builder.add_node("render_response", nodes.render_response)
     builder.add_edge(START, "load_context")
+    builder.add_edge("load_context", "reset_turn")
     builder.add_edge("pause", "commit_turn")
     builder.add_edge("fallback", "commit_turn")
     builder.add_edge("commit_turn", "render_response")
@@ -170,30 +183,129 @@ def common_graph(
 def route_on_error(builder: StateGraph, source: str, success: str) -> None:
     builder.add_conditional_edges(
         source,
-        lambda state: "error" in state,
+        lambda state: bool(state.get("error")),
         {True: "fallback", False: success},
     )
 
 
 def route_after_load(builder: StateGraph, proposal_node: str) -> None:
     builder.add_conditional_edges(
-        "load_context",
+        "reset_turn",
         lambda state: state.get("control_event") is None,
         {True: proposal_node, False: "pause"},
     )
+
+
+# Fields the review subgraph may change. The parent wrapper publishes only
+# values that differ from its input, plus attempt ids the child did not already
+# have. The child is invoked directly (not mounted as a LangGraph subgraph
+# node) so a parent checkpointer cannot re-apply the child's accumulated
+# model_attempts through the shared reducer.
+_REVIEW_INCREMENT_KEYS = (
+    "review",
+    "preview",
+    "error",
+    "transient_failure",
+    "action_warning",
+    "review_before_plan_failure",
+)
+
+
+def build_review_graph(
+    *,
+    review: Callable[[DiscoveryGraphState], Review],
+    repair: Callable[[DiscoveryGraphState], object] | None = None,
+    validate: Callable[[DiscoveryGraphState], Preview] = validate_domain_patch,
+    max_attempts: int = 4,
+):
+    """Review, then recording-gap repair. Lookup stays on the parent graph."""
+    builder = StateGraph(DiscoveryGraphState)
+    builder.add_node("review_discovery", partial(nodes.review_discovery, review=review))
+    builder.add_edge(START, "review_discovery")
+
+    def route_after_review(state: DiscoveryGraphState) -> str:
+        result = state["review"]
+        if (
+            repair is not None
+            and result.verdict in ("continue", "converged")
+            and any(finding.recording_gap for finding in result.findings)
+        ):
+            return "repair_recording_gaps"
+        return END
+
+    if repair is not None:
+        builder.add_node(
+            "repair_recording_gaps",
+            partial(
+                nodes.repair_recording_gaps,
+                repair=repair,
+                validate=validate,
+                max_attempts=max_attempts,
+            ),
+        )
+        builder.add_edge("repair_recording_gaps", END)
+        builder.add_conditional_edges(
+            "review_discovery",
+            route_after_review,
+            ["repair_recording_gaps", END],
+        )
+    else:
+        builder.add_edge("review_discovery", END)
+    return builder.compile()
+
+
+def _incremental_review_update(before: DiscoveryGraphState, after: DiscoveryGraphState) -> dict:
+    update = {}
+    for key in _REVIEW_INCREMENT_KEYS:
+        if key in after and after.get(key) != before.get(key):
+            update[key] = after[key]
+    seen = {attempt.id for attempt in before.get("model_attempts") or ()}
+    fresh = [
+        attempt
+        for attempt in after.get("model_attempts") or ()
+        if attempt.id not in seen
+    ]
+    if fresh:
+        update["model_attempts"] = fresh
+    return update
+
+
+def _review_graph_node(compiled):
+    def run_review_graph(state: DiscoveryGraphState) -> dict:
+        child_state = dict(state)
+        child_state["model_attempts"] = list(state.get("model_attempts") or ())
+        return _incremental_review_update(state, compiled.invoke(child_state))
+
+    return run_review_graph
 
 
 def build_a(
     *,
     reply: Callable[[DiscoveryGraphState], Action],
     control_intent: ControlIntent = recognize_control,
+    checkpointer=None,
 ) -> DiscoveryGraph:
     sessions: dict[str, Session] = {}
     builder = common_graph(sessions)
     builder.add_node("chat_reply", partial(nodes.chat_reply, reply=reply))
     route_after_load(builder, "chat_reply")
     route_on_error(builder, "chat_reply", "commit_turn")
-    return DiscoveryGraph(builder, sessions, control_intent)
+    return DiscoveryGraph(builder, sessions, control_intent, checkpointer)
+
+
+def _retrieve_node(fallback: Callable[[str], dict] | None):
+    def retrieve_knowledge(state: DiscoveryGraphState, config: RunnableConfig):
+        configurable = config.get("configurable") or {} if isinstance(config, dict) else {}
+        if isinstance(configurable, dict) and "retrieve" in configurable:
+            retrieve = configurable.get("retrieve")
+        else:
+            retrieve = fallback
+        if retrieve is None:
+            return {}
+        message = state.get("user_message")
+        return {"scoped_knowledge": retrieve(message.text if message else "")}
+
+    return retrieve_knowledge
 
 
 def build_b(
@@ -201,14 +313,22 @@ def build_b(
     propose: Callable[[DiscoveryGraphState], Proposal],
     validate: Callable[[DiscoveryGraphState], Preview] = validate_domain_patch,
     control_intent: ControlIntent = recognize_control,
+    checkpointer=None,
+    retrieve: Callable[[str], dict] | None = None,
+    configurable_retrieve: bool = False,
 ) -> DiscoveryGraph:
     sessions: dict[str, Session] = {}
     builder = common_graph(sessions, validate)
     builder.add_node("propose_direct", partial(nodes.propose_direct, propose=propose))
-    route_after_load(builder, "propose_direct")
+    entry = "propose_direct"
+    if retrieve is not None or configurable_retrieve:
+        entry = "retrieve_knowledge"
+        builder.add_node(entry, _retrieve_node(retrieve))
+        builder.add_edge(entry, "propose_direct")
+    route_after_load(builder, entry)
     route_on_error(builder, "propose_direct", "validate_patch")
     route_on_error(builder, "validate_patch", "commit_turn")
-    return DiscoveryGraph(builder, sessions, control_intent)
+    return DiscoveryGraph(builder, sessions, control_intent, checkpointer)
 
 
 def build_br(
@@ -221,35 +341,36 @@ def build_br(
     lookup: Callable[[], tuple[PublicSource, ...]] | None = None,
     max_attempts: int = 4,
     retrieve: Callable[[str], dict[str, object]] | None = None,
+    configurable_retrieve: bool = False,
     control_intent: ControlIntent = recognize_control,
+    checkpointer=None,
 ) -> DiscoveryGraph:
     sessions: dict[str, Session] = {}
     builder = common_graph(sessions, validate)
     builder.add_node("extract_patch", partial(nodes.extract_patch, extract=extract))
-    builder.add_node("review_discovery", partial(nodes.review_discovery, review=review))
+    review_graph = build_review_graph(
+        review=review, repair=repair, validate=validate, max_attempts=max_attempts,
+    )
+    builder.add_node("run_review_graph", _review_graph_node(review_graph))
     builder.add_node("plan_and_reply", partial(nodes.plan_and_reply, plan=plan))
     builder.add_node("compose_confirmation", partial(nodes.plan_and_reply, plan=plan))
     builder.add_node("explain_blockers", nodes.blocked_reply)
     entry = "extract_patch"
-    if retrieve is not None:
-        def retrieve_knowledge(state: DiscoveryGraphState) -> DiscoveryGraphState:
-            message = state["user_message"]
-            return {"scoped_knowledge": retrieve(message.text if message else "")}
-
+    if retrieve is not None or configurable_retrieve:
         entry = "retrieve_knowledge"
-        builder.add_node(entry, retrieve_knowledge)
+        builder.add_node(entry, _retrieve_node(retrieve))
         builder.add_edge(entry, "extract_patch")
     if lookup is None:
         route_after_load(builder, entry)
     else:
         builder.add_conditional_edges(
-            "load_context",
+            "reset_turn",
             lambda state: "lookup" if state.get("public_lookup_approved")
             else "pause" if state.get("control_event") else "extract",
             {"lookup": "lookup_public_information", "pause": "pause", "extract": entry},
         )
     route_on_error(builder, "extract_patch", "validate_patch")
-    route_on_error(builder, "validate_patch", "review_discovery")
+    route_on_error(builder, "validate_patch", "run_review_graph")
     routes = {
         "continue": "plan_and_reply",
         "converged": "compose_confirmation",
@@ -258,21 +379,13 @@ def build_br(
     }
 
     def after_review(state: DiscoveryGraphState) -> str:
-        review = state["review"]
-        if repair is not None and review.verdict in ("continue", "converged") and any(
-            finding.recording_gap for finding in review.findings
-        ):
-            return "repair_recording_gaps"
-        return after_repair(state)
-
-    def after_repair(state: DiscoveryGraphState) -> str:
-        review = state["review"]
-        if lookup is not None and len(state.get("model_attempts", ())) < max_attempts and review.verdict in ("continue", "converged") and any(
+        result = state["review"]
+        if lookup is not None and len(state.get("model_attempts", ())) < max_attempts and result.verdict in ("continue", "converged") and any(
             finding.public_lookup and not finding.user_actionable and not finding.recording_gap
-            for finding in review.findings
+            for finding in result.findings
         ):
             return "offer_public_lookup"
-        return routes[review.verdict]
+        return routes[result.verdict]
 
     destinations = list(routes.values())
     if lookup is not None:
@@ -287,17 +400,8 @@ def build_br(
             "lookup_public_information", lambda state: routes[state["review"].verdict],
             list(routes.values()),
         )
-    if repair is not None:
-        destinations.append("repair_recording_gaps")
-        builder.add_node("repair_recording_gaps", partial(
-            nodes.repair_recording_gaps, repair=repair, validate=validate, max_attempts=max_attempts,
-        ))
-        builder.add_conditional_edges(
-            "repair_recording_gaps", after_repair,
-            [node for node in destinations if node != "repair_recording_gaps"],
-        )
-    builder.add_conditional_edges("review_discovery", after_review, destinations)
+    builder.add_conditional_edges("run_review_graph", after_review, destinations)
     route_on_error(builder, "plan_and_reply", "commit_turn")
     route_on_error(builder, "compose_confirmation", "commit_turn")
     builder.add_edge("explain_blockers", "commit_turn")
-    return DiscoveryGraph(builder, sessions, control_intent)
+    return DiscoveryGraph(builder, sessions, control_intent, checkpointer)
