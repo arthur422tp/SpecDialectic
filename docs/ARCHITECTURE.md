@@ -68,7 +68,7 @@ class DiscoveryGraphState(TypedDict, total=False):
     response: str
 ```
 
-Current user message gets server identity before analysis; history plus this message form evidence context. Preview is built on a copy of committed base. No domain mutation until commit. A's conversation records never expose typed state. Internal findings and unchosen alternatives are traces, not evidence or facts. No cross-turn message reducer, LangGraph checkpointer or persistence requirement; every invocation loads committed snapshot. C/D-specific fields added only if activated.
+Current user message gets server identity before analysis; history plus this message form evidence context. Preview is built on a copy of committed base. No domain mutation until commit. A's conversation records never expose typed state. Internal findings and unchosen alternatives are traces, not evidence or facts. Per-turn invocation; optional LangGraph checkpointer holds **execution** state only; committed domain state lives in application persistence (`discovery_sessions`). No cross-turn message reducer. C/D-specific fields added only if activated.
 
 ### 2.2 Repository boundary
 
@@ -144,7 +144,7 @@ The Reviewer returns CONTINUE if a material, actionable discussion step remains;
 
 Planner may identify inconsistency in a finding; it may answer the user's explicit request, defer, or safely abstain, but cannot independently upgrade verdict to CONVERGED. A CONVERGED output must contain no substantive follow-up question beyond requesting confirmation; if the planned response conflicts or cannot be produced, downgrade to INCONCLUSIVE, not PASS. Do not present unsupported claims or automatic acceptance. Commit review only as recommendation tied to exact preview and returned outcome. Review never authorizes patch. If a structurally valid proposed item is semantically disputed, surface uncertainty; do not present it as established fact. Existing domain validation still applies.
 
-### 3A.2 Session-level loop (not one long-running graph)
+### 3A.2 Session-level loop (not one long-running run)
 
 ```mermaid
 stateDiagram-v2
@@ -159,7 +159,7 @@ stateDiagram-v2
   Completed --> Exploring: explicit reopen / new substantive message
 ```
 
-Every turn terminates at END; CLI waits externally and invokes same graph on next user input. No fixed number of user turns. Experiment reply cap is separate from product policy. Explicit confirmation references latest committed review outcome (turn ID and resulting draft revision) and may not contain new requirements; ordinary message, even if revision unchanged, invalidates previous recommendation. A new message must be reviewed before a new completion. If a user explicitly confirms without new content, service records completion without calling a model; stale or absent recommendations cannot be confirmed. Allow draft export at any time, including paused, incomplete or failed review; never mark this as completion. User can request resume even after completion. These are session-control labels, not formal RD readiness, version submission or human approval workflow.
+A session may span many runs. Every turn is one run and terminates at END; CLI waits externally and invokes the same graph on the next user input. No fixed number of user turns. Experiment reply cap is separate from product policy. Explicit confirmation references latest committed review outcome (turn ID and resulting draft revision) and may not contain new requirements; ordinary message, even if revision unchanged, invalidates previous recommendation. A new message must be reviewed before a new completion. If a user explicitly confirms without new content, service records completion without calling a model; stale or absent recommendations cannot be confirmed. Allow draft export at any time, including paused, incomplete or failed review; never mark this as completion. User can request resume even after completion. These are session-control labels, not formal RD readiness, version submission or human approval workflow.
 
 ### 3A.3 Session Control Event interface
 

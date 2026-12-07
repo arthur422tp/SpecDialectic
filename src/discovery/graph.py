@@ -1,4 +1,4 @@
-"""Compile the B and B+R per-turn graphs without a checkpointer."""
+"""Compile B and B+R per-turn graphs (one run per turn; optional checkpointer)."""
 
 from collections.abc import Callable
 from dataclasses import replace

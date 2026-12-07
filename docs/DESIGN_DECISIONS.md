@@ -11,7 +11,7 @@
 |---|---|---|
 | DD-001 | Experiment-first; only P0a | accepted — SPEC §5, §10–11 |
 | DD-002 | Strong conversational A vs minimal stateful B; add B+R separately | accepted — EVALUATION §2 |
-| DD-003 | Repository authoritative; per-turn LangGraph working state | accepted — ARCHITECTURE §2 |
+| DD-003 | Repository authoritative; LangGraph checkpoint is execution-only | accepted — ARCHITECTURE §2 |
 | DD-004 | Stable semantic IDs, typed delta, raw-message evidence | accepted — DOMAIN_MODEL §2–4 |
 | DD-005 | Source/stance/verification separate, current-proposition binding | accepted — DOMAIN_MODEL §4.3.1 |
 | DD-006 | Envelope parsing then per-op validation, conflicting group rejection | accepted — DOMAIN_MODEL §4.2 |
@@ -30,7 +30,7 @@
 | DD-019 | Unbounded internal loops, AI approvals, forced every-utterance review | rejected — SPEC §1–2 |
 | DD-020 | Product goal is decision-guided requirement formation, not information collection alone | accepted — SPEC §1–3; H7 experimental |
 | DD-021 | Independent Discovery Reviewer assesses next-step utility, not completeness | accepted B+R product behavior; H8 experimental — QUESTION_PLANNER §5 |
-| DD-022 | No fixed session length; normal completion requires latest CONVERGED and user confirmation; pause/export allowed | accepted — ARCHITECTURE §3A; DOMAIN_MODEL §6 |
+| DD-022 | No fixed session length; one turn = one run; normal completion requires latest CONVERGED and user confirmation; pause/export allowed | accepted — ARCHITECTURE §3A; DOMAIN_MODEL §6 |
 | DD-023 | Preserve user decision rationale with source; reaffirmation counts as possible value, no incentive to change | accepted — DOMAIN_MODEL §2; EVALUATION §7 |
 | DD-024 | Early novice requester pilot in P0a, independent RD teach-back | accepted protocol; 3–5 tentative sample — EVALUATION §4.2 |
 | DD-025 | First B+R implementation separate calls extract/review/plan, three ordinary, four total attempts | accepted initial implementation choice; measure cost — ARCHITECTURE §3A |
