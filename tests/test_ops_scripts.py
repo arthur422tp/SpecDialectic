@@ -1,3 +1,6 @@
+import gzip
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -59,6 +62,21 @@ class OpsScriptsTests(unittest.TestCase):
     def test_backups_dir_gitignored(self):
         text = (ROOT / ".gitignore").read_text()
         self.assertRegex(text, r"(?m)^backups/$")
+
+    def test_restore_refuses_without_yes(self):
+        restore = ROOT / "scripts" / "restore-postgres.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "tiny.sql.gz"
+            with gzip.open(fixture, "wb") as handle:
+                handle.write(b"SELECT 1;\n")
+            proc = subprocess.run(
+                [str(restore), str(fixture)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("without --yes", (proc.stdout + proc.stderr).lower())
 
 
 if __name__ == "__main__":

@@ -5,5 +5,10 @@ cd "$ROOT"
 mkdir -p backups
 stamp="$(date +%Y%m%d-%H%M%S)"
 out="backups/dialectic-${stamp}.sql.gz"
-docker compose exec -T db pg_dump -U dialectic dialectic | gzip -c > "$out"
+tmp="$(mktemp "backups/.dialectic-${stamp}.sql.gz.XXXXXX")"
+cleanup() { rm -f "$tmp"; }
+trap cleanup EXIT
+docker compose exec -T db pg_dump -U dialectic dialectic | gzip -c > "$tmp"
+mv "$tmp" "$out"
+trap - EXIT
 echo "Wrote $out"
