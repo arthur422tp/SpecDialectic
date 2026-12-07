@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from http.cookies import CookieError, SimpleCookie
 from ipaddress import ip_address
-from threading import BoundedSemaphore, Thread
+from threading import BoundedSemaphore, Lock, RLock, Thread
 from uuid import UUID, uuid4
 
 import psycopg
@@ -62,6 +62,8 @@ class PlatformServer(BoundedHTTPServer):
         self.model = model
         self.lookup = lookup
         self.graphs = {}
+        self.session_graph_locks = {}
+        self._session_graph_locks_guard = Lock()
         self.setup_token = setup_token
         self.rd_graph = build_rd_reply_graph(self.complete)
         super().__init__(address, PlatformHandler)
@@ -79,6 +81,15 @@ class PlatformServer(BoundedHTTPServer):
                 name, self.complete, lookup=self.lookup, configurable_retrieve=True,
             ),
         )
+
+    def lock_for_session(self, session_id):
+        key = str(session_id)
+        with self._session_graph_locks_guard:
+            lock = self.session_graph_locks.get(key)
+            if lock is None:
+                lock = RLock()
+                self.session_graph_locks[key] = lock
+            return lock
 
 
 class HealthHandler(PilotHandler):
@@ -317,16 +328,28 @@ class PlatformHandler(HealthHandler):
         if action in ("wiki_view", "wiki_download", "wiki_save") and data.get("scope") != "session":
             return self.shared_wiki(db, user, action, data)
         session_id = UUID(str(data.get("id")))
-        lock = " FOR UPDATE OF s NOWAIT" if action in ("explore", "handoff", "rd_submit") else ""
-        row = db.execute(
-            """SELECT s.* FROM discovery_sessions s JOIN project_members m
-               ON (m.project_id, m.account_id) = (s.project_id, %s)
-               WHERE s.id = %s AND %s IN (s.requester_id, s.rd_id)""" + lock,
-            (user, session_id, user),
-        ).fetchone()
-        if row is None:
-            return 404, {"error": "找不到這個場次。"}, {}
-        return self.session_action(db, row, user, action, data)
+        # Take the in-memory graph lock before FOR UPDATE so an overlapping view
+        # does not make explore wait on that row lock.
+        graph_lock = (
+            self.server.lock_for_session(session_id)
+            if action in ("view", "explore", "handoff") else None
+        )
+        if graph_lock is not None:
+            graph_lock.acquire()
+        try:
+            lock = " FOR UPDATE OF s NOWAIT" if action in ("explore", "handoff", "rd_submit") else ""
+            row = db.execute(
+                """SELECT s.* FROM discovery_sessions s JOIN project_members m
+                   ON (m.project_id, m.account_id) = (s.project_id, %s)
+                   WHERE s.id = %s AND %s IN (s.requester_id, s.rd_id)""" + lock,
+                (user, session_id, user),
+            ).fetchone()
+            if row is None:
+                return 404, {"error": "找不到這個場次。"}, {}
+            return self.session_action(db, row, user, action, data)
+        finally:
+            if graph_lock is not None:
+                graph_lock.release()
 
     def home(self, db, account):
         user = account["id"]
@@ -530,47 +553,55 @@ class PlatformHandler(HealthHandler):
             return 403, {"error": "需求方只能操作探索與交接。"}, {}
         strategy = row["strategy"] or self.server.strategy
         graph = self.server.graph_for(strategy)
-        pilot = PilotSession(graph, io.StringIO(), strategy=strategy)
-        pilot.id = str(session_id)
-        graph.restore_session(pilot.id, restore_state(row))
-        pilot.lookup_offer = row["lookup_offer"] if strategy == "br" else None
-        if handoff:
-            pilot.handoff = self.materialize_handoff(handoff)
-        if action == "handoff" and not handoff:
-            snapshot = graph.export_snapshot(pilot.id)
-            if not snapshot.items or data.get("revision") != snapshot.revision:
-                raise UserInputError("請先查看目前的草稿版本。")
-            pilot.handoff = Handoff.create(snapshot.revision, render_draft(snapshot), snapshot.items)
-            db.execute(
-                "INSERT INTO handoffs (session_id, submitted_revision, draft, items) VALUES (%s, %s, %s, %s)",
-                (session_id, snapshot.revision, pilot.handoff.draft,
-                 Jsonb([item.model_dump(mode="json") for item in snapshot.items])),
-            )
-        if action == "explore":
-            command = data.get("command")
-            if not isinstance(command, dict):
-                raise UserInputError("請提供探索操作。")
-            before = graph.export_snapshot(pilot.id)
-            pilot.apply(command, retrieve=lambda text: self.retrieve_knowledge(db, row, text))
-            after = graph.export_snapshot(pilot.id)
-            if after.revision != before.revision:
-                changed = tuple(item for item in after.items if item not in before.items)
-                self.record_wiki(db, session_id, after.revision, "draft",
-                                 render_draft(replace(after, items=changed)))
-            db.execute(
-                "UPDATE discovery_sessions SET state = %s, state_version = %s, lookup_offer = %s, updated_at = now() WHERE id = %s",
-                (Jsonb(SESSION.dump_python(graph.export_session(pilot.id), mode="json")), SESSION_VERSION, pilot.lookup_offer, session_id),
-            )
-            if command.get("action") == "review_decision":
-                db.execute("UPDATE handoffs SET decision = %s WHERE session_id = %s",
-                           (pilot.handoff.decision, session_id))
-                label = "已採納 RD 回覆" if pilot.handoff.decision == "accepted" else "已退回 RD 回覆"
-                self.record_wiki(db, session_id, pilot.handoff.revision, "disposition", label)
-        view = pilot.view()
-        if view["handoff"]:
-            view["handoff"]["invite"] = f"/rd?session={session_id}"
-        graph._sessions.pop(pilot.id, None)
-        return 200, view, {}
+        key = str(session_id)
+        lock = self.server.lock_for_session(key)
+        lock.acquire()
+        try:
+            pilot = PilotSession(graph, io.StringIO(), strategy=strategy)
+            pilot.id = key
+            graph.restore_session(pilot.id, restore_state(row))
+            pilot.lookup_offer = row["lookup_offer"] if strategy == "br" else None
+            if handoff:
+                pilot.handoff = self.materialize_handoff(handoff)
+            if action == "handoff" and not handoff:
+                snapshot = graph.export_snapshot(pilot.id)
+                if not snapshot.items or data.get("revision") != snapshot.revision:
+                    raise UserInputError("請先查看目前的草稿版本。")
+                pilot.handoff = Handoff.create(snapshot.revision, render_draft(snapshot), snapshot.items)
+                db.execute(
+                    "INSERT INTO handoffs (session_id, submitted_revision, draft, items) VALUES (%s, %s, %s, %s)",
+                    (session_id, snapshot.revision, pilot.handoff.draft,
+                     Jsonb([item.model_dump(mode="json") for item in snapshot.items])),
+                )
+            if action == "explore":
+                command = data.get("command")
+                if not isinstance(command, dict):
+                    raise UserInputError("請提供探索操作。")
+                before = graph.export_snapshot(pilot.id)
+                pilot.apply(command, retrieve=lambda text: self.retrieve_knowledge(db, row, text))
+                after = graph.export_snapshot(pilot.id)
+                if after.revision != before.revision:
+                    changed = tuple(item for item in after.items if item not in before.items)
+                    self.record_wiki(db, session_id, after.revision, "draft",
+                                     render_draft(replace(after, items=changed)))
+                db.execute(
+                    "UPDATE discovery_sessions SET state = %s, state_version = %s, lookup_offer = %s, updated_at = now() WHERE id = %s",
+                    (Jsonb(SESSION.dump_python(graph.export_session(pilot.id), mode="json")), SESSION_VERSION, pilot.lookup_offer, session_id),
+                )
+                if command.get("action") == "review_decision":
+                    db.execute("UPDATE handoffs SET decision = %s WHERE session_id = %s",
+                               (pilot.handoff.decision, session_id))
+                    label = "已採納 RD 回覆" if pilot.handoff.decision == "accepted" else "已退回 RD 回覆"
+                    self.record_wiki(db, session_id, pilot.handoff.revision, "disposition", label)
+            view = pilot.view()
+            if view["handoff"]:
+                view["handoff"]["invite"] = f"/rd?session={session_id}"
+            return 200, view, {}
+        finally:
+            try:
+                graph._sessions.pop(key, None)
+            finally:
+                lock.release()
 
     @staticmethod
     def materialize_handoff(row):

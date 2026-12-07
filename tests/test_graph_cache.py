@@ -1,7 +1,9 @@
 """Compile each strategy graph once and inject retrieve per turn."""
 
 import json
+import threading
 import unittest
+from dataclasses import replace
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
@@ -163,6 +165,87 @@ class ServerGraphCacheTests(unittest.TestCase):
             self.assertEqual(len(passed), 1)
             self.assertTrue(callable(passed[0]))
             self.assertIsInstance(passed[0]("term"), dict)
+
+    def test_overlapping_view_does_not_clobber_explore_writeback(self):
+        from discovery.platform_web import PlatformHandler, PlatformServer
+
+        session_id = uuid4()
+        written = {}
+        ready = threading.Event()
+        gate = threading.Barrier(2)
+        errors = []
+        threads = {}
+
+        class DB:
+            def execute(self, sql, params=None, **_kwargs):
+                if isinstance(sql, str) and sql.startswith("UPDATE discovery_sessions SET state"):
+                    payload = params[0]
+                    written["state"] = getattr(payload, "obj", payload)
+                return self
+
+            def fetchone(self):
+                return None
+
+            def fetchall(self):
+                return []
+
+        def spy(pilot, _data, retrieve=None):
+            current = pilot.graph.export_session(pilot.id)
+            pilot.graph.restore_session(
+                pilot.id, replace(current, snapshot=replace(current.snapshot, revision=7)),
+            )
+            ready.set()
+            try:
+                gate.wait(timeout=1)
+            except threading.BrokenBarrierError:
+                pass
+            return None
+
+        origin = "http://127.0.0.1:8766"
+        with patch("discovery.platform_web.PilotSession.apply", spy), PlatformServer(
+            ("127.0.0.1", 0), origin=origin, model=object(), strategy="b",
+        ) as server:
+            handler = PlatformHandler.__new__(PlatformHandler)
+            handler.server = server
+            user = uuid4()
+            row = {
+                "id": session_id, "strategy": "b", "rd_id": uuid4(), "project_id": uuid4(),
+                "lookup_offer": None, "state_version": 1, "state": None, "title": "t",
+            }
+            graph = server.graph_for("b")
+            original_restore = graph.restore_session
+
+            def restore(key, session):
+                original_restore(key, session)
+                if threading.current_thread() is threads.get("view"):
+                    try:
+                        gate.wait(timeout=1)
+                    except threading.BrokenBarrierError:
+                        pass
+
+            graph.restore_session = restore
+
+            def run(action, data):
+                try:
+                    handler.session_action(DB(), row, user, action, data)
+                except Exception as exc:
+                    errors.append(exc)
+
+            explore = threading.Thread(
+                target=run, args=("explore", {"command": {"action": "pause"}}),
+            )
+            view = threading.Thread(target=run, args=("view", {}))
+            threads["view"] = view
+            explore.start()
+            self.assertTrue(ready.wait(2), "explore did not reach apply")
+            view.start()
+            explore.join(3)
+            view.join(3)
+            self.assertFalse(explore.is_alive())
+            self.assertFalse(view.is_alive())
+            self.assertEqual(errors, [])
+            self.assertEqual(written["state"]["snapshot"]["revision"], 7)
+            self.assertNotIn(str(session_id), graph._sessions)
 
     def test_pilot_compiles_each_strategy_once(self):
         from pathlib import Path

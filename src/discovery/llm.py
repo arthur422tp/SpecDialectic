@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from math import isfinite
+from threading import Lock
 from time import monotonic
 from typing import Literal, TypeVar
 from urllib.parse import urlsplit
@@ -490,10 +491,19 @@ def build_model_br(
     )
 
 
+_graph_cache_guard = Lock()
+
+
 def get_or_build_graph(cache, strategy, factory):
-    if strategy not in cache:
-        cache[strategy] = factory(strategy)
-    return cache[strategy]
+    cached = cache.get(strategy)
+    if cached is not None:
+        return cached
+    with _graph_cache_guard:
+        cached = cache.get(strategy)
+        if cached is None:
+            cached = factory(strategy)
+            cache[strategy] = cached
+        return cached
 
 
 def build_web_graph(strategy, model, *, lookup=None, retrieve=None, configurable_retrieve=False):
