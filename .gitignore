@@ -22,3 +22,4 @@ discovery-draft.md
 .coverage.*
 /coverage.xml
 /htmlcov/
+.worktrees/
