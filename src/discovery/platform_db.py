@@ -38,7 +38,7 @@ def _b64(data: bytes) -> str:
 
 def _b64decode(data: str) -> bytes:
     pad = "=" * (-len(data) % 4)
-    return base64.b64decode(data + pad)
+    return base64.b64decode(data + pad, validate=True)
 
 
 def password_hash(password, salt=None):
@@ -57,38 +57,52 @@ def password_hash(password, salt=None):
 
 
 def _parse_phc(encoded):
-    # $scrypt$ln=17,r=8,p=1$salt$digest
-    parts = encoded.split("$")
-    if len(parts) != 5 or parts[1] != "scrypt":
+    # $scrypt$ln=17,r=8,p=1$salt$digest — malformed input returns None, never raises.
+    try:
+        parts = encoded.split("$")
+        if len(parts) != 5 or parts[1] != "scrypt":
+            return None
+        params = {}
+        for piece in parts[2].split(","):
+            key, value = piece.split("=", 1)
+            params[key] = value
+        return (
+            int(params["ln"]),
+            int(params["r"]),
+            int(params["p"]),
+            _b64decode(parts[3]),
+            parts[4],
+        )
+    except (ValueError, KeyError, TypeError):
         return None
-    params = dict(piece.split("=", 1) for piece in parts[2].split(","))
-    return int(params["ln"]), int(params["r"]), int(params["p"]), _b64decode(parts[3]), parts[4]
 
 
 def verify_password(password, encoded):
-    if encoded.startswith("$scrypt$"):
-        parsed = _parse_phc(encoded)
-        if parsed is None:
-            return False
-        ln, r, p, salt, digest_b64 = parsed
-        digest = hashlib.scrypt(
-            password.encode(), salt=salt, n=2**ln, r=r, p=p, maxmem=SCRYPT_MAXMEM,
-        )
-        return hmac.compare_digest(_b64(digest), digest_b64)
-    if ":" not in encoded:
-        return False
-    salt_hex, digest_hex = encoded.split(":", 1)
     try:
+        if not isinstance(password, str) or not isinstance(encoded, str):
+            return False
+        if encoded.startswith("$scrypt$"):
+            parsed = _parse_phc(encoded)
+            if parsed is None:
+                return False
+            ln, r, p, salt, digest_b64 = parsed
+            digest = hashlib.scrypt(
+                password.encode(), salt=salt, n=2**ln, r=r, p=p, maxmem=SCRYPT_MAXMEM,
+            )
+            return hmac.compare_digest(_b64(digest), digest_b64)
+        if ":" not in encoded:
+            return False
+        salt_hex, digest_hex = encoded.split(":", 1)
         digest = hashlib.scrypt(
             password.encode(), salt=bytes.fromhex(salt_hex), n=LEGACY_N, r=8, p=1,
         )
-    except ValueError:
+        return hmac.compare_digest(digest.hex(), digest_hex)
+    except (ValueError, TypeError, OverflowError):
         return False
-    return hmac.compare_digest(digest.hex(), digest_hex)
 
 
 def password_needs_rehash(encoded):
-    if not encoded.startswith("$scrypt$"):
+    if not isinstance(encoded, str) or not encoded.startswith("$scrypt$"):
         return True
     parsed = _parse_phc(encoded)
     if parsed is None:

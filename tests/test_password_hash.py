@@ -21,6 +21,29 @@ class PasswordHashTests(unittest.TestCase):
         self.assertTrue(verify_password("test-only-password", legacy))
         self.assertTrue(password_needs_rehash(legacy))
 
+    def test_malformed_phc_verifies_false_and_needs_rehash(self):
+        samples = (
+            "$scrypt$not-a-param$!!!!$abcd",
+            "$scrypt$ln=no,r=8,p=1$aa$bb",
+            "$scrypt$ln=17,r=8,p=1$****$abcd",
+            "$scrypt$ln=17$",
+        )
+        for encoded in samples:
+            with self.subTest(encoded=encoded):
+                self.assertFalse(verify_password("test-only-password", encoded))
+                self.assertTrue(password_needs_rehash(encoded))
+
+    def test_wrong_cost_params_need_rehash(self):
+        encoded = "$scrypt$ln=16,r=8,p=1$AA$BB"
+        self.assertTrue(password_needs_rehash(encoded))
+        self.assertFalse(verify_password("test-only-password", encoded))
+
+    def test_digest_length_mismatch_verifies_false(self):
+        encoded = password_hash("test-only-password")
+        chopped = encoded[:-1]
+        self.assertFalse(verify_password("test-only-password", chopped))
+        self.assertFalse(password_needs_rehash(chopped))
+
 
 if __name__ == "__main__":
     unittest.main()
