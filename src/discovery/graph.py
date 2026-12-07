@@ -37,10 +37,14 @@ class DiscoveryGraph:
         builder: StateGraph,
         sessions: dict[str, Session],
         control_intent: ControlIntent,
+        checkpointer=None,
     ):
-        self.graph = builder.compile()
+        self.graph = builder.compile(
+            **({} if checkpointer is None else {"checkpointer": checkpointer})
+        )
         self._sessions = sessions
         self._control_intent = control_intent
+        self._checkpointer = checkpointer
 
     def turn(
         self,
@@ -87,16 +91,20 @@ class DiscoveryGraph:
         elif command != "message":
             source = "experiment" if command == "budget_stop" else "command"
             event = SessionControlEvent(command, source)
-        state = self.graph.invoke(
-            {
-                "session_id": session_id,
-                "turn_id": turn_id,
-                "control_event": event,
-                "user_message": user_message,
-                "model_attempts": [],
-                "public_lookup_approved": lookup_turn_id is not None,
-            }
+        payload = {
+            "session_id": session_id,
+            "turn_id": turn_id,
+            "control_event": event,
+            "user_message": user_message,
+            "model_attempts": [],
+            "public_lookup_approved": lookup_turn_id is not None,
+        }
+        config = (
+            {"configurable": {"thread_id": str(session_id)}}
+            if self._checkpointer is not None
+            else None
         )
+        state = self.graph.invoke(payload, config)
         return state["committed_outcome"]
 
     def export_session(self, session_id: str) -> Session:
@@ -153,6 +161,7 @@ def common_graph(
 
     builder = StateGraph(DiscoveryGraphState)
     builder.add_node("load_context", load_context)
+    builder.add_node("reset_turn", nodes.reset_turn)
     if validate is not None:
         builder.add_node("validate_patch", partial(nodes.validate_patch, validate=validate))
     builder.add_node("pause", nodes.pause_reply)
@@ -160,6 +169,7 @@ def common_graph(
     builder.add_node("commit_turn", partial(nodes.commit_turn, sessions=sessions))
     builder.add_node("render_response", nodes.render_response)
     builder.add_edge(START, "load_context")
+    builder.add_edge("load_context", "reset_turn")
     builder.add_edge("pause", "commit_turn")
     builder.add_edge("fallback", "commit_turn")
     builder.add_edge("commit_turn", "render_response")
@@ -170,14 +180,14 @@ def common_graph(
 def route_on_error(builder: StateGraph, source: str, success: str) -> None:
     builder.add_conditional_edges(
         source,
-        lambda state: "error" in state,
+        lambda state: bool(state.get("error")),
         {True: "fallback", False: success},
     )
 
 
 def route_after_load(builder: StateGraph, proposal_node: str) -> None:
     builder.add_conditional_edges(
-        "load_context",
+        "reset_turn",
         lambda state: state.get("control_event") is None,
         {True: proposal_node, False: "pause"},
     )
@@ -187,13 +197,14 @@ def build_a(
     *,
     reply: Callable[[DiscoveryGraphState], Action],
     control_intent: ControlIntent = recognize_control,
+    checkpointer=None,
 ) -> DiscoveryGraph:
     sessions: dict[str, Session] = {}
     builder = common_graph(sessions)
     builder.add_node("chat_reply", partial(nodes.chat_reply, reply=reply))
     route_after_load(builder, "chat_reply")
     route_on_error(builder, "chat_reply", "commit_turn")
-    return DiscoveryGraph(builder, sessions, control_intent)
+    return DiscoveryGraph(builder, sessions, control_intent, checkpointer)
 
 
 def build_b(
@@ -201,6 +212,7 @@ def build_b(
     propose: Callable[[DiscoveryGraphState], Proposal],
     validate: Callable[[DiscoveryGraphState], Preview] = validate_domain_patch,
     control_intent: ControlIntent = recognize_control,
+    checkpointer=None,
 ) -> DiscoveryGraph:
     sessions: dict[str, Session] = {}
     builder = common_graph(sessions, validate)
@@ -208,7 +220,7 @@ def build_b(
     route_after_load(builder, "propose_direct")
     route_on_error(builder, "propose_direct", "validate_patch")
     route_on_error(builder, "validate_patch", "commit_turn")
-    return DiscoveryGraph(builder, sessions, control_intent)
+    return DiscoveryGraph(builder, sessions, control_intent, checkpointer)
 
 
 def build_br(
@@ -222,6 +234,7 @@ def build_br(
     max_attempts: int = 4,
     retrieve: Callable[[str], dict[str, object]] | None = None,
     control_intent: ControlIntent = recognize_control,
+    checkpointer=None,
 ) -> DiscoveryGraph:
     sessions: dict[str, Session] = {}
     builder = common_graph(sessions, validate)
@@ -243,7 +256,7 @@ def build_br(
         route_after_load(builder, entry)
     else:
         builder.add_conditional_edges(
-            "load_context",
+            "reset_turn",
             lambda state: "lookup" if state.get("public_lookup_approved")
             else "pause" if state.get("control_event") else "extract",
             {"lookup": "lookup_public_information", "pause": "pause", "extract": entry},
@@ -300,4 +313,4 @@ def build_br(
     route_on_error(builder, "plan_and_reply", "commit_turn")
     route_on_error(builder, "compose_confirmation", "commit_turn")
     builder.add_edge("explain_blockers", "commit_turn")
-    return DiscoveryGraph(builder, sessions, control_intent)
+    return DiscoveryGraph(builder, sessions, control_intent, checkpointer)

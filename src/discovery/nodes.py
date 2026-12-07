@@ -249,6 +249,25 @@ def inconclusive(error: str, review: Review | None = None) -> DiscoveryGraphStat
     return state
 
 
+def reset_turn(state: DiscoveryGraphState) -> DiscoveryGraphState:
+    return {
+        "error": None,
+        "review": None,
+        "preview": None,
+        "action": None,
+        "action_warning": None,
+        "raw_patch": None,
+        "committed_outcome": None,
+        "response": None,
+        "transient_failure": None,
+        "review_before_plan_failure": None,
+        "public_sources": None,
+        "public_lookup_status": None,
+        "scoped_knowledge": None,
+        "model_attempts": [],
+    }
+
+
 def pause_reply(state: DiscoveryGraphState) -> DiscoveryGraphState:
     event = state["control_event"]
     if event is not None and event.kind == "budget_stop":
@@ -265,7 +284,7 @@ def fallback(state: DiscoveryGraphState) -> DiscoveryGraphState:
         return {"action": Action("已保留你的訊息。服務暫時無法回應，你可以直接繼續對話。", mode="defer")}
     if str(state.get("action_warning") or "").startswith("recording_repair:"):
         return {"action": Action("這輪有已回答的問題尚未同步到草稿。你的回答已保留，不需要重答。", mode="defer")}
-    if "preview" in state:
+    if state.get("preview") is not None:
         return {
             "action": Action(
                 "The next discussion step is uncertain. The draft can still be exported.",
@@ -283,7 +302,7 @@ def commit_turn(
     state: DiscoveryGraphState, sessions: dict[str, Session]
 ) -> DiscoveryGraphState:
     base = state["base"]
-    preview = state.get("preview", Preview(base.items))
+    preview = state.get("preview") or Preview(base.items)
     action = state["action"]
     review = state.get("review")
     user_message = state["user_message"]
@@ -303,7 +322,7 @@ def commit_turn(
         review.verdict == "inconclusive" and not state.get("transient_failure")
     )):
         status = "paused"
-    elif event is not None or ("error" in state and not state.get("transient_failure")) or action.mode == "stop":
+    elif event is not None or (bool(state.get("error")) and not state.get("transient_failure")) or action.mode == "stop":
         status = "paused"
         if (
             event is not None
@@ -332,7 +351,7 @@ def commit_turn(
         turn_id,
         len(messages) + 1,
         is_control=event is not None,
-        public_sources=state.get("public_sources", ()),
+        public_sources=state.get("public_sources") or (),
     )
     messages += (assistant_message,)
     questions = base.questions

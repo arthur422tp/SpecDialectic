@@ -240,18 +240,18 @@ def context_for(state: DiscoveryGraphState) -> str:
         "draft": [item.model_dump(mode="json") for item in base.items],
         "previous_questions": [asdict(event) for event in base.question_events],
     }
-    if "preview" in state:
-        preview = state["preview"]
+    preview = state.get("preview")
+    if preview is not None:
         context["preview"] = [item.model_dump(mode="json") for item in preview.items]
         context["rejected_operations"] = [
             op.model_dump(mode="json") for op in preview.rejected_operations
         ]
-    if "scoped_knowledge" in state:
+    if state.get("scoped_knowledge") is not None:
         context["scoped_knowledge"] = state["scoped_knowledge"]
-    if "public_lookup_status" in state:
+    if state.get("public_lookup_status") is not None:
         context["public_lookup_status"] = state["public_lookup_status"]
-        context["public_sources"] = [asdict(source) for source in state.get("public_sources", ())]
-    if "review" in state:
+        context["public_sources"] = [asdict(source) for source in state.get("public_sources") or ()]
+    if state.get("review") is not None:
         review = asdict(state["review"])
         review["rationale"] = review.pop("summary")
         context["review"] = review
