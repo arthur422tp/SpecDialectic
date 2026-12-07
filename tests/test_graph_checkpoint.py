@@ -29,6 +29,13 @@ class GraphCheckpointTests(unittest.TestCase):
         self.assertIsNone(outcome.error)
         self.assertGreaterEqual(calls["extract"], 2)
 
+    def test_merge_model_attempts_dedupes_by_id(self):
+        from discovery.state import ModelAttempt, merge_model_attempts
+        a = ModelAttempt(id="1", stage="extract", elapsed_seconds=0.1)
+        b = ModelAttempt(id="1", stage="extract", elapsed_seconds=0.1)
+        c = ModelAttempt(id="2", stage="review", elapsed_seconds=0.2)
+        self.assertEqual([x.id for x in merge_model_attempts([a], [b, c])], ["1", "2"])
+
 
 if __name__ == "__main__":
     unittest.main()
