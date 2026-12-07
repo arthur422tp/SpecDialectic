@@ -1,6 +1,7 @@
 """Database migrations and account provisioning for the Compose platform."""
 
 import argparse
+import base64
 import getpass
 import hashlib
 import hmac
@@ -23,14 +24,77 @@ def token_digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+SCRYPT_LN = 17
+SCRYPT_R = 8
+SCRYPT_P = 1
+LEGACY_N = 16384
+# OpenSSL's default scrypt cap is below 128*N*r bytes at N=2^17.
+SCRYPT_MAXMEM = 256 * 1024 * 1024
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode().rstrip("=")
+
+
+def _b64decode(data: str) -> bytes:
+    pad = "=" * (-len(data) % 4)
+    return base64.b64decode(data + pad)
+
+
 def password_hash(password, salt=None):
-    salt = salt or secrets.token_hex(16)
-    digest = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1)
-    return f"{salt}:{digest.hex()}"
+    if salt is None:
+        salt_bytes = secrets.token_bytes(16)
+    elif isinstance(salt, str) and salt.startswith("$scrypt$"):
+        raise ValueError("Pass salt bytes via token_bytes path only")
+    else:
+        # allow hex salt only for tests/internal; production always passes None
+        salt_bytes = bytes.fromhex(salt) if len(salt) == 32 and all(c in "0123456789abcdef" for c in salt) else _b64decode(salt)
+    digest = hashlib.scrypt(
+        password.encode(), salt=salt_bytes, n=2**SCRYPT_LN, r=SCRYPT_R, p=SCRYPT_P,
+        maxmem=SCRYPT_MAXMEM,
+    )
+    return f"$scrypt$ln={SCRYPT_LN},r={SCRYPT_R},p={SCRYPT_P}${_b64(salt_bytes)}${_b64(digest)}"
+
+
+def _parse_phc(encoded):
+    # $scrypt$ln=17,r=8,p=1$salt$digest
+    parts = encoded.split("$")
+    if len(parts) != 5 or parts[1] != "scrypt":
+        return None
+    params = dict(piece.split("=", 1) for piece in parts[2].split(","))
+    return int(params["ln"]), int(params["r"]), int(params["p"]), _b64decode(parts[3]), parts[4]
 
 
 def verify_password(password, encoded):
-    return hmac.compare_digest(password_hash(password, encoded.split(":", 1)[0]), encoded)
+    if encoded.startswith("$scrypt$"):
+        parsed = _parse_phc(encoded)
+        if parsed is None:
+            return False
+        ln, r, p, salt, digest_b64 = parsed
+        digest = hashlib.scrypt(
+            password.encode(), salt=salt, n=2**ln, r=r, p=p, maxmem=SCRYPT_MAXMEM,
+        )
+        return hmac.compare_digest(_b64(digest), digest_b64)
+    if ":" not in encoded:
+        return False
+    salt_hex, digest_hex = encoded.split(":", 1)
+    try:
+        digest = hashlib.scrypt(
+            password.encode(), salt=bytes.fromhex(salt_hex), n=LEGACY_N, r=8, p=1,
+        )
+    except ValueError:
+        return False
+    return hmac.compare_digest(digest.hex(), digest_hex)
+
+
+def password_needs_rehash(encoded):
+    if not encoded.startswith("$scrypt$"):
+        return True
+    parsed = _parse_phc(encoded)
+    if parsed is None:
+        return True
+    ln, r, p, _, _ = parsed
+    return (ln, r, p) != (SCRYPT_LN, SCRYPT_R, SCRYPT_P)
 
 
 def migrate():
