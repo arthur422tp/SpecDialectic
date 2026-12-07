@@ -44,6 +44,16 @@ class PasswordHashTests(unittest.TestCase):
         self.assertFalse(verify_password("test-only-password", chopped))
         self.assertFalse(password_needs_rehash(chopped))
 
+    def test_change_password_helper_rejects_short_password(self):
+        from discovery.platform_db import validate_password
+
+        with self.assertRaises(ValueError):
+            validate_password("short")
+        validate_password("x" * 12)
+        validate_password("x" * 256)
+        with self.assertRaises(ValueError):
+            validate_password("x" * 257)
+
 
 if __name__ == "__main__":
     unittest.main()

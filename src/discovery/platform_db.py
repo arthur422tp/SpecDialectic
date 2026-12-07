@@ -158,6 +158,40 @@ def create_workspace(workspace):
         db.execute("INSERT INTO workspaces (id, name) VALUES (%s, %s)", (uuid4(), workspace))
 
 
+def validate_password(password):
+    if not 12 <= len(password) <= 256:
+        raise ValueError("Provide a password of 12–256 characters")
+
+
+def change_account_password(email, new_password):
+    email = email.strip().lower()
+    validate_password(new_password)
+    with connect() as db:
+        row = db.execute("SELECT id FROM accounts WHERE email = %s FOR UPDATE", (email,)).fetchone()
+        if row is None:
+            raise ValueError("Account does not exist")
+        db.execute(
+            "UPDATE accounts SET password_hash = %s WHERE id = %s",
+            (password_hash(new_password), row["id"]),
+        )
+        db.execute("DELETE FROM login_sessions WHERE account_id = %s", (row["id"],))
+
+
+def disable_account(email):
+    email = email.strip().lower()
+    with connect() as db:
+        row = db.execute(
+            "UPDATE accounts SET disabled_at = now() WHERE email = %s AND disabled_at IS NULL RETURNING id",
+            (email,),
+        ).fetchone()
+        if row is None:
+            exists = db.execute("SELECT 1 FROM accounts WHERE email = %s", (email,)).fetchone()
+            if exists is None:
+                raise ValueError("Account does not exist")
+            return
+        db.execute("DELETE FROM login_sessions WHERE account_id = %s", (row["id"],))
+
+
 def provision_account(email, password, workspace):
     email = email.strip().lower()
     if not email or len(email) > 254:
@@ -167,8 +201,7 @@ def provision_account(email, password, workspace):
         if row is None:
             raise ValueError("Workspace does not exist. Create it with create-workspace.")
         if password is not None:
-            if not 12 <= len(password) <= 256:
-                raise ValueError("Provide a password of 12–256 characters")
+            validate_password(password)
             db.execute(
                 "INSERT INTO accounts (id, email, password_hash) VALUES (%s, %s, %s)",
                 (uuid4(), email, password_hash(password)),
@@ -200,6 +233,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate")
     commands.add_parser("create-workspace").add_argument("workspace")
+    for name in ("change-password", "disable-user"):
+        commands.add_parser(name).add_argument("email")
     for name in ("add-user", "add-member", "promote-admin"):
         command = commands.add_parser(name)
         command.add_argument("email")
@@ -208,6 +243,11 @@ def main():
     try:
         if args.command == "migrate":
             migrate()
+        elif args.command == "change-password":
+            password = os.environ.get("PLATFORM_NEW_PASSWORD") or getpass.getpass("New password: ")
+            change_account_password(args.email, password)
+        elif args.command == "disable-user":
+            disable_account(args.email)
         elif not args.workspace.strip():
             parser.error("Provide a workspace name")
         elif args.command == "create-workspace":
