@@ -16,6 +16,8 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
+from .checkpointing import postgres_dsn
+
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
 _pool = None
 _pool_guard = threading.Lock()
@@ -145,6 +147,13 @@ def password_needs_rehash(encoded):
     return (ln, r, p) != (SCRYPT_LN, SCRYPT_R, SCRYPT_P)
 
 
+def setup_checkpoint_tables():
+    from langgraph.checkpoint.postgres import PostgresSaver
+
+    with PostgresSaver.from_conn_string(postgres_dsn() or "") as saver:
+        saver.setup()
+
+
 def migrate():
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(481602)")
@@ -156,6 +165,7 @@ def migrate():
             if result is None:
                 db.execute(path.read_text())
                 db.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (path.name,))
+    setup_checkpoint_tables()
 
 
 def reserve_login_attempt(db, ip, email):

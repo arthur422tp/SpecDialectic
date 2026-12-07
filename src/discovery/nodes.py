@@ -441,7 +441,7 @@ def commit_turn(
     sessions[state["session_id"]] = Session(
         snapshot, outcome, event or session.last_control_event
     )
-    return {"committed_outcome": outcome}
+    return {"committed_outcome": outcome, "committed_revision": revision}
 
 
 def render_response(state: DiscoveryGraphState) -> DiscoveryGraphState:

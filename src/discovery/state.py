@@ -168,6 +168,7 @@ class Session:
 class DiscoveryGraphState(TypedDict, total=False):
     session_id: str
     turn_id: str
+    committed_revision: int
     control_event: SessionControlEvent | None
     user_message: Message | None
     base: Snapshot

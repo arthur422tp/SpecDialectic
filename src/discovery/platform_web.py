@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import PoolTimeout
 from pydantic import TypeAdapter
 
+from .checkpointing import discard_stale_thread, platform_checkpoint_saver
 from .errors import UserInputError
 from .export import render_draft
 from .llm import build_web_graph, get_or_build_graph
@@ -54,7 +55,10 @@ def restore_state(row):
 
 
 class PlatformServer(BoundedHTTPServer):
-    def __init__(self, address, *, origin, model, lookup=None, strategy="b", trusted_proxy=None, setup_token=None):
+    def __init__(
+        self, address, *, origin, model, lookup=None, strategy="b",
+        trusted_proxy=None, setup_token=None, checkpointer=None,
+    ):
         if strategy not in ("b", "br"):
             raise ValueError("DISCOVERY_WEB_STRATEGY must be b or br")
         self.strategy = strategy
@@ -64,6 +68,7 @@ class PlatformServer(BoundedHTTPServer):
         self.origin = origin
         self.model = model
         self.lookup = lookup
+        self.checkpointer = checkpointer
         self.graphs = {}
         self.session_graph_locks = {}
         self._session_graph_locks_guard = Lock()
@@ -82,6 +87,7 @@ class PlatformServer(BoundedHTTPServer):
             self.graphs, strategy,
             lambda name: build_web_graph(
                 name, self.complete, lookup=self.lookup, configurable_retrieve=True,
+                checkpointer=self.checkpointer,
             ),
         )
 
@@ -562,7 +568,14 @@ class PlatformHandler(HealthHandler):
         try:
             pilot = PilotSession(graph, io.StringIO(), strategy=strategy)
             pilot.id = key
-            graph.restore_session(pilot.id, restore_state(row))
+            restored = restore_state(row)
+            if action == "explore" and self.server.checkpointer is not None:
+                discard_stale_thread(
+                    self.server.checkpointer,
+                    key,
+                    restored.snapshot.revision,
+                )
+            graph.restore_session(pilot.id, restored)
             pilot.lookup_offer = row["lookup_offer"] if strategy == "br" else None
             if handoff:
                 pilot.handoff = self.materialize_handoff(handoff)
@@ -693,9 +706,10 @@ def main():
         migrate_plaintext_model_settings()
     setup_token = secrets.token_urlsafe(24) if model is None and not repair else None
     address = (os.getenv("PLATFORM_BIND", "127.0.0.1"), int(os.getenv("PLATFORM_PORT", "8766")))
-    with PlatformServer(
+    with platform_checkpoint_saver() as checkpointer, PlatformServer(
         address, origin=origin, model=model, lookup=lookup,
         strategy=strategy, trusted_proxy=trusted_proxy, setup_token=setup_token,
+        checkpointer=checkpointer,
     ) as server, platform_health_server(int(os.getenv("PLATFORM_HEALTH_PORT", "8767"))):
         print(f"Platform available at {origin}", flush=True)
         if setup_token:

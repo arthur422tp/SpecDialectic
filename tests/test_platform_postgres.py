@@ -14,7 +14,13 @@ from zipfile import ZipFile
 
 import psycopg
 from psycopg import sql
+from psycopg.types.json import Jsonb
 
+from discovery.checkpointing import (
+    close_postgres_saver,
+    make_postgres_saver,
+    postgres_dsn,
+)
 from discovery.platform_db import (
     close_pool,
     connect,
@@ -85,7 +91,14 @@ class PlatformPostgresTests(unittest.TestCase):
         origin = "http://127.0.0.1:8766"
 
         def start(**options):
-            server = PlatformServer(("127.0.0.1", 0), origin=origin, model=options.pop("model", Model()), **options)
+            saver = make_postgres_saver(postgres_dsn())
+            server = PlatformServer(
+                ("127.0.0.1", 0),
+                origin=origin,
+                model=options.pop("model", Model()),
+                checkpointer=saver,
+                **options,
+            )
             worker = Thread(target=server.serve_forever)
             worker.start()
             return server, worker
@@ -94,6 +107,7 @@ class PlatformPostgresTests(unittest.TestCase):
             server.shutdown()
             worker.join()
             server.server_close()
+            close_postgres_saver(server.checkpointer)
 
         def request(action, cookie=None, *, path="/api/platform", **fields):
             with_connection = HTTPConnection("127.0.0.1", server.server_port, timeout=10)
@@ -226,6 +240,28 @@ class PlatformPostgresTests(unittest.TestCase):
             })
             self.assertEqual(status, 200, view)
             self.assertEqual(view["status"], "exploring")
+            with connect() as db:
+                stored = db.execute(
+                    "SELECT state FROM discovery_sessions WHERE id = %s",
+                    (quick["id"],),
+                ).fetchone()["state"]
+                stale_revision = stored["snapshot"]["revision"] + 1
+                stored["snapshot"]["revision"] = stale_revision
+                db.execute(
+                    "UPDATE discovery_sessions SET state = %s WHERE id = %s",
+                    (Jsonb(stored), quick["id"]),
+                )
+            status, rebuilt, _ = request("explore", owner, id=quick["id"], command={
+                "action": "message", "text": "Rebuild from the database snapshot",
+            })
+            self.assertEqual(status, 200, rebuilt)
+            checkpoint = server.checkpointer.get_tuple({
+                "configurable": {"thread_id": quick["id"]},
+            })
+            self.assertGreaterEqual(
+                checkpoint.checkpoint["channel_values"]["committed_revision"],
+                stale_revision,
+            )
             days = request("wiki_view", rd, scope="session", id=session)[1]["days"]
             self.assertEqual(len(days), 2)
             self.assertIn("每日可更新", days[0]["body"])

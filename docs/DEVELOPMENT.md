@@ -281,6 +281,22 @@ and keep it beside database backups: a backup without this key cannot
 recover the API key. Restrict access to the database, the key, and backups.
 Environment settings override the saved configuration when provided.
 
+The migration command also runs `PostgresSaver.setup()` after the application
+SQL migrations. The platform enables durable LangGraph checkpoints whenever
+the standard `PGHOST`/`PGPORT`/`PGUSER`/`PGPASSWORD`/`PGDATABASE` variables
+are present. Checkpoints use the session UUID as
+`thread_id`; the application state in `discovery_sessions` remains
+authoritative. Checkpoint writes and the application transaction are not
+atomic. Before each graph invocation, a checkpoint whose committed draft
+revision is older than the database snapshot is deleted and rebuilt from the
+database state.
+
+Checkpoint deserialization uses an explicit project-type allowlist and is
+covered with `LANGGRAPH_STRICT_MSGPACK=true`. When permanently deleting a
+session, call `PostgresSaver.delete_thread(str(session_id))`; operators may use
+the same call to prune abandoned checkpoint threads. Do not copy connection
+strings or checkpoint payloads into logs.
+
 Start Compose with the first command below. The remaining commands create the workspace and two accounts.
 
 ```sh
