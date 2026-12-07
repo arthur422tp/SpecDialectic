@@ -246,12 +246,16 @@ class PlatformHandler(HealthHandler):
                 "SELECT id, email, password_hash, disabled_at FROM accounts WHERE email = %s",
                 (email,),
             ).fetchone()
-            valid = verify_password(password, account["password_hash"] if account else DUMMY_PASSWORD_HASH)
+            encoded = account["password_hash"] if account else DUMMY_PASSWORD_HASH
+            valid = verify_password(password, encoded)
+            if account and password_needs_rehash(encoded):
+                verify_password(password, DUMMY_PASSWORD_HASH)
             if not account or not valid or account["disabled_at"] is not None:
                 return 401, {"error": "帳號或密碼不正確。"}, {}
             if password_needs_rehash(account["password_hash"]):
                 updated = db.execute(
-                    "UPDATE accounts SET password_hash = %s WHERE id = %s AND password_hash = %s",
+                    """UPDATE accounts SET password_hash = %s
+                       WHERE id = %s AND password_hash = %s AND disabled_at IS NULL""",
                     (password_hash(password), account["id"], account["password_hash"]),
                 )
                 if updated.rowcount == 0:
@@ -573,14 +577,11 @@ class PlatformHandler(HealthHandler):
 
 
 def _store_encrypted_model_settings(plain):
-    try:
-        with connect() as db:
-            db.execute(
-                "UPDATE platform_model_settings SET settings = %s",
-                (Jsonb(encrypt_model_settings(plain)),),
-            )
-    except psycopg.Error:
-        logging.error("Could not migrate plaintext platform model settings")
+    with connect() as db:
+        db.execute(
+            "UPDATE platform_model_settings SET settings = %s",
+            (Jsonb(encrypt_model_settings(plain)),),
+        )
 
 
 def migrate_plaintext_model_settings():
@@ -599,8 +600,10 @@ def migrate_plaintext_model_settings():
             _store_encrypted_model_settings(plain)
     except psycopg.Error:
         logging.error("Could not migrate plaintext platform model settings")
+        raise RuntimeError("Could not migrate plaintext platform model settings") from None
     except UserInputError as error:
         logging.error("Could not migrate plaintext platform model settings: %s", error)
+        raise RuntimeError("Could not migrate plaintext platform model settings") from None
 
 
 def load_stored_model():
@@ -614,8 +617,11 @@ def load_stored_model():
         if "api_key" in record["settings"] and plain.get("api_key"):
             _store_encrypted_model_settings(plain)
         return model, False
-    except UserInputError as error:
-        logging.error("Stored model settings need repair: %s", error)
+    except (UserInputError, psycopg.Error) as error:
+        if isinstance(error, psycopg.Error):
+            logging.error("Stored model settings need repair: plaintext migration failed")
+        else:
+            logging.error("Stored model settings need repair: %s", error)
         print(
             "Stored model settings need repair. Check PLATFORM_SETTINGS_KEY or reset the model configuration.",
             flush=True,

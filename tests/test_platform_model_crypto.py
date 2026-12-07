@@ -6,9 +6,15 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import psycopg
 from cryptography.fernet import Fernet
 
-from discovery.platform_web import PlatformHandler, load_stored_model, main
+from discovery.platform_web import (
+    PlatformHandler,
+    load_stored_model,
+    main,
+    migrate_plaintext_model_settings,
+)
 from discovery.settings_crypto import encrypt_model_settings
 
 
@@ -52,6 +58,13 @@ class _Db:
 
     def __exit__(self, *exc):
         return False
+
+
+class _FailingUpdateDb(_Db):
+    def execute(self, query, params=None):
+        if "UPDATE platform_model_settings" in str(query):
+            raise psycopg.OperationalError(f"write failed for {API_KEY}")
+        return super().execute(query, params)
 
 
 def _without_master_key():
@@ -112,6 +125,31 @@ class PlatformModelCryptoTests(unittest.TestCase):
         stored = updates[0][0].obj
         self.assertNotIn("api_key", stored)
         self.assertIn("api_key_enc", stored)
+
+    def test_load_fails_closed_when_plaintext_migration_fails(self):
+        db = _FailingUpdateDb({
+            "settings": {"endpoint": ENDPOINT, "model": MODEL, "api_key": API_KEY},
+        })
+        with patch.dict(os.environ, {"PLATFORM_SETTINGS_KEY": self.key}), patch(
+            "discovery.platform_web.connect", return_value=db
+        ), patch("builtins.print"):
+            with self.assertLogs(level="ERROR") as logs:
+                model, repair = load_stored_model()
+        self.assertIsNone(model)
+        self.assertTrue(repair)
+        self.assertNotIn(API_KEY, "\n".join(logs.output))
+
+    def test_environment_migration_failure_aborts_startup(self):
+        db = _FailingUpdateDb({
+            "settings": {"endpoint": ENDPOINT, "model": MODEL, "api_key": API_KEY},
+        })
+        with patch.dict(os.environ, {"PLATFORM_SETTINGS_KEY": self.key}), patch(
+            "discovery.platform_web.connect", return_value=db
+        ):
+            with self.assertLogs(level="ERROR") as logs:
+                with self.assertRaises(RuntimeError):
+                    migrate_plaintext_model_settings()
+        self.assertNotIn(API_KEY, "\n".join(logs.output))
 
     def test_load_refuses_plaintext_api_key_without_master_key(self):
         db = _Db({"settings": {"endpoint": ENDPOINT, "model": MODEL, "api_key": API_KEY}})

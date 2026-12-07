@@ -300,6 +300,19 @@ docker compose exec app /app/.venv/bin/specdialectic-platform-db add-member rd@e
 docker compose exec app /app/.venv/bin/specdialectic-platform-db promote-admin rd@example.com --workspace Demo
 ```
 
+Account maintenance commands invalidate all active sessions for the affected
+account:
+
+```sh
+docker compose exec app /app/.venv/bin/specdialectic-platform-db change-password requester@example.com
+docker compose exec app /app/.venv/bin/specdialectic-platform-db disable-user requester@example.com
+```
+
+`change-password` prompts privately unless `PLATFORM_NEW_PASSWORD` is set.
+`disable-user` prevents future logins. An authenticated platform client can
+send the `logout_all` action to invalidate every login session for its account,
+including the current one.
+
 A workspace member can start a project with
 another workspace member. The creator maintains that project's Wiki, and both
 project members can start sessions. Each session records its requester and

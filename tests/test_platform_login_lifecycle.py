@@ -3,11 +3,11 @@
 import hashlib
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 from uuid import uuid4
 
 from discovery.platform_db import password_hash, password_needs_rehash, verify_password
-from discovery.platform_web import PlatformHandler
+from discovery.platform_web import DUMMY_PASSWORD_HASH, PlatformHandler
 
 
 BAD_LOGIN = "帳號或密碼不正確。"
@@ -62,6 +62,10 @@ def _has_query(db, sql):
 
 
 CAS_UPDATE = "UPDATE accounts SET password_hash = %s WHERE id = %s AND password_hash = %s"
+LOGIN_CAS_UPDATE = (
+    "UPDATE accounts SET password_hash = %s "
+    "WHERE id = %s AND password_hash = %s AND disabled_at IS NULL"
+)
 
 
 class PlatformLoginLifecycleTests(unittest.TestCase):
@@ -104,6 +108,37 @@ class PlatformLoginLifecycleTests(unittest.TestCase):
         status, payload, _headers = self._login(unknown, password="wrong-password")
         self.assertEqual((status, payload), (401, {"error": BAD_LOGIN}))
 
+    def test_legacy_login_always_pads_with_current_dummy_hash(self):
+        stored = legacy_hash()
+        cases = (
+            ("wrong password", False, None, 401),
+            ("disabled account", True, "2026-01-01T00:00:00Z", 401),
+            ("successful login", True, None, 200),
+        )
+        for label, valid, disabled_at, expected_status in cases:
+            with self.subTest(label):
+                db = _Db([{
+                    "id": self.user,
+                    "email": "owner@test.invalid",
+                    "password_hash": stored,
+                    "disabled_at": disabled_at,
+                }])
+                with patch(
+                    "discovery.platform_web.verify_password",
+                    side_effect=(valid, False),
+                ) as verified, patch(
+                    "discovery.platform_web.password_hash",
+                    return_value="$scrypt$ln=17,r=8,p=1$c2FsdA$ZGlnZXN0",
+                ):
+                    status, payload, _headers = self._login(db)
+                self.assertEqual(status, expected_status)
+                if expected_status == 401:
+                    self.assertEqual(payload, {"error": BAD_LOGIN})
+                self.assertEqual(
+                    verified.call_args_list,
+                    [call(PASSWORD, stored), call(PASSWORD, DUMMY_PASSWORD_HASH)],
+                )
+
     def test_login_rehashes_legacy_hash_and_skips_current_hash(self):
         stored = legacy_hash()
         legacy = _Db([{
@@ -115,7 +150,7 @@ class PlatformLoginLifecycleTests(unittest.TestCase):
         status, payload, headers = self._login(legacy)
         self.assertEqual((status, payload), (200, {"ok": True}))
         self.assertIn("platform_login=", headers["Set_Cookie"])
-        self.assertTrue(_has_query(legacy, CAS_UPDATE))
+        self.assertTrue(_has_query(legacy, LOGIN_CAS_UPDATE))
         updates = _queries(legacy, "UPDATE accounts SET password_hash")
         self.assertEqual(len(updates), 1)
         new_hash, account_id, previous = updates[0]
@@ -223,7 +258,7 @@ class PlatformLoginLifecycleTests(unittest.TestCase):
         }], rowcount=0)
         status, payload, headers = self._login(db)
         self.assertEqual((status, payload, headers), (401, {"error": BAD_LOGIN}, {}))
-        self.assertTrue(_has_query(db, CAS_UPDATE))
+        self.assertTrue(_has_query(db, LOGIN_CAS_UPDATE))
         updates = _queries(db, "UPDATE accounts SET password_hash")
         self.assertEqual(len(updates), 1)
         _new_hash, account_id, previous = updates[0]
