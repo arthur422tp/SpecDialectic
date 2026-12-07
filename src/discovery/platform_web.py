@@ -26,8 +26,10 @@ from .settings_crypto import decrypt_model_settings, encrypt_model_settings
 from .platform_db import (
     connect,
     password_hash,
+    password_needs_rehash,
     reserve_login_attempt,
     token_digest,
+    validate_password,
     verify_password,
 )
 from .public_lookup import startup_lookup
@@ -240,10 +242,18 @@ class PlatformHandler(HealthHandler):
             email = email.strip().lower()
             if not reserve_login_attempt(db, self.client_ip(), email):
                 return 429, {"error": "登入請求過多，請稍後再試。"}, {"Retry_After": "300"}
-            account = db.execute("SELECT * FROM accounts WHERE email = %s", (email,)).fetchone()
+            account = db.execute(
+                "SELECT id, email, password_hash, disabled_at FROM accounts WHERE email = %s",
+                (email,),
+            ).fetchone()
             valid = verify_password(password, account["password_hash"] if account else DUMMY_PASSWORD_HASH)
-            if not account or not valid:
+            if not account or not valid or account["disabled_at"] is not None:
                 return 401, {"error": "帳號或密碼不正確。"}, {}
+            if password_needs_rehash(account["password_hash"]):
+                db.execute(
+                    "UPDATE accounts SET password_hash = %s WHERE id = %s",
+                    (password_hash(password), account["id"]),
+                )
             token = secrets.token_urlsafe(32)
             db.execute("DELETE FROM login_sessions WHERE token_hash = %s OR expires_at <= now()", (token_hash,))
             db.execute("INSERT INTO login_sessions (token_hash, account_id) VALUES (%s, %s)",
@@ -251,11 +261,32 @@ class PlatformHandler(HealthHandler):
             return 200, {"ok": True}, {"Set_Cookie": f"platform_login={token}; Max-Age=604800{cookie}"}
         account = db.execute(
             """SELECT a.id, a.email FROM login_sessions l JOIN accounts a ON a.id = l.account_id
-               WHERE l.token_hash = %s AND l.expires_at > now()""", (token_hash,),
+               WHERE l.token_hash = %s AND l.expires_at > now() AND a.disabled_at IS NULL""",
+            (token_hash,),
         ).fetchone()
         if not account:
             return 401, {"error": "請先登入。"}, {}
         user = account["id"]
+        if action == "logout_all":
+            db.execute("DELETE FROM login_sessions WHERE account_id = %s", (user,))
+            return 200, {"ok": True}, {"Set_Cookie": f"platform_login=; Max-Age=0{cookie}"}
+        if action == "change_password":
+            current, new = data.get("current_password"), data.get("new_password")
+            if not isinstance(current, str) or not isinstance(new, str):
+                return 400, {"error": "資料格式有誤。"}, {}
+            row = db.execute("SELECT password_hash FROM accounts WHERE id = %s", (user,)).fetchone()
+            if not verify_password(current, row["password_hash"]):
+                return 401, {"error": "帳號或密碼不正確。"}, {}
+            try:
+                validate_password(new)
+            except ValueError:
+                return 400, {"error": "密碼須為 12–256 字元。"}, {}
+            db.execute(
+                "UPDATE accounts SET password_hash = %s WHERE id = %s",
+                (password_hash(new), user),
+            )
+            db.execute("DELETE FROM login_sessions WHERE account_id = %s", (user,))
+            return 200, {"ok": True}, {"Set_Cookie": f"platform_login=; Max-Age=0{cookie}"}
         if action == "logout":
             db.execute("DELETE FROM login_sessions WHERE token_hash = %s", (token_hash,))
             return 200, {"ok": True}, {"Set_Cookie": f"platform_login=; Max-Age=0{cookie}"}

@@ -180,6 +180,28 @@ class PlatformPostgresTests(unittest.TestCase):
             self.assertEqual(request("rd_rewrite", rd, id=session, notes="Report available")[0], 200)
             self.assertIsNone(request("rd_view", rd, id=session)[1]["reply"])
             self.assertEqual(request("rd_submit", rd, id=session, notes="Report available", reply="每日可更新")[0], 200)
+
+            # Account lifecycle after the main flow, then a fresh owner login for the restarted server.
+            status, payload, _cleared = request("logout_all", owner)
+            self.assertEqual(status, 200, payload)
+            self.assertEqual(request("home", owner)[0], 401)
+            owner = login("owner@test.invalid")
+
+            status, payload, _cleared = request(
+                "change_password", owner,
+                current_password=password, new_password="replacement-password",
+            )
+            self.assertEqual(status, 200, payload)
+            self.assertEqual(request("home", owner)[0], 401)
+            self.assertEqual(request("login", email="owner@test.invalid", password=password)[0], 401)
+            password = "replacement-password"
+            owner = login("owner@test.invalid")
+
+            from discovery.platform_db import disable_account
+            disable_account("other@test.invalid")
+            self.assertEqual(
+                request("login", email="other@test.invalid", password="test-only-password")[0], 401,
+            )
         finally:
             stop(server, thread)
         server, thread = start()
