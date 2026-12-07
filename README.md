@@ -12,15 +12,21 @@ SpecDialectic 幫產品、營運和工程團隊在開工前釐清需求。需求
 
 需求方送審時，平台會保留當下的草稿版本。工程團隊可以根據這份版本回覆技術限制或建議的下一步，需求方再決定是否採納。草稿可下載為 Markdown。多人平台另提供帳號、工作區、專案 Wiki 與可持久保存的交接紀錄。
 
+### 成熟度
+
+此專案目前是 **pilot**。公開評估只有 2 個案例，且由 AI 代理扮演需求方；詳見 [試驗報告](docs/AI_PROXY_PILOT_2026-12-06.md)。結構化探索加獨立審查是否優於一般對話，**尚未被證據支持**。請以實驗工具視之，勿當作已驗證的生產需求平台。
+
 ### 快速開始
 
 在 repo 根目錄任選一種啟動方式。這些單機試用方式都不需要先建 `.env`。
 
 | 方式 | 指令 |
 | --- | --- |
-| 本機瀏覽器，需 Python 3.11+ 與 uv | `PYTHONPATH=src uv run --locked python -m discovery.web` |
+| 本機瀏覽器，需 Python 3.11+ 與 uv | `uv run --locked python -m discovery.web` |
 | Docker 瀏覽器，需 Docker Compose | `docker compose -f compose.pilot.yaml up --build` |
-| 終端機，需 Python 3.11+ 與 uv | `PYTHONPATH=src uv run --locked python main.py` |
+| 終端機，需 Python 3.11+ 與 uv | `uv run --locked specdialectic` |
+
+`uv sync --locked` 會安裝 `specdialectic` 套件，因此 `uv run --locked python -m discovery.web` 不需要再設 `PYTHONPATH=src`。舊的 `PYTHONPATH=src uv run --locked python main.py` 仍可使用。
 
 瀏覽器開啟 [http://127.0.0.1:8765](http://127.0.0.1:8765)。第一次開始對話時，填入支援 JSON 模式的 **Chat Completions 完整網址、模型名稱與選填的 API 金鑰**。終端機版會互動詢問同樣的資訊。使用金鑰時，模型端點須使用 HTTPS。
 
@@ -52,15 +58,21 @@ SpecDialectic helps product, operations, and engineering teams clarify requireme
 
 When the requester hands off a draft, SpecDialectic keeps the submitted revision. Engineering can respond with technical constraints or a proposed next step, and the requester can accept or return the reply. Drafts export to Markdown. The team platform adds accounts, workspaces, project Wikis, and persistent handoff records.
 
+### Maturity
+
+This project is a **pilot**. The public evaluation covers only 2 cases, and an AI agent played the requester; see the [pilot report](docs/AI_PROXY_PILOT_2026-12-06.md). Whether structured discovery plus independent review beats an ordinary conversation is **not yet supported by evidence**. Treat this as an experimental tool, not a validated production requirements platform.
+
 ### Quick start
 
 Choose a command from the repository root. The single-machine options need no `.env` file.
 
 | Run with | Command |
 | --- | --- |
-| Local browser, with Python 3.11+ and uv | `PYTHONPATH=src uv run --locked python -m discovery.web` |
+| Local browser, with Python 3.11+ and uv | `uv run --locked python -m discovery.web` |
 | Docker browser, with Docker Compose | `docker compose -f compose.pilot.yaml up --build` |
-| Interactive terminal, with Python 3.11+ and uv | `PYTHONPATH=src uv run --locked python main.py` |
+| Interactive terminal, with Python 3.11+ and uv | `uv run --locked specdialectic` |
+
+`uv sync --locked` installs the `specdialectic` package, so `uv run --locked python -m discovery.web` works without `PYTHONPATH=src`. The older `PYTHONPATH=src uv run --locked python main.py` form still works.
 
 Open [http://127.0.0.1:8765](http://127.0.0.1:8765) for the browser version. Enter a **full Chat Completions URL**, **model name**, and **API key if required**. The endpoint needs JSON mode and must use HTTPS if you supply a key. The interactive terminal asks for the same details. The current browser interface is in Traditional Chinese.
 

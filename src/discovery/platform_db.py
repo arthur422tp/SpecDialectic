@@ -1,6 +1,7 @@
 """Database migrations and account provisioning for the Compose platform."""
 
 import argparse
+import base64
 import getpass
 import hashlib
 import hmac
@@ -23,14 +24,91 @@ def token_digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+SCRYPT_LN = 17
+SCRYPT_R = 8
+SCRYPT_P = 1
+LEGACY_N = 16384
+# OpenSSL's default scrypt cap is below 128*N*r bytes at N=2^17.
+SCRYPT_MAXMEM = 256 * 1024 * 1024
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode().rstrip("=")
+
+
+def _b64decode(data: str) -> bytes:
+    pad = "=" * (-len(data) % 4)
+    return base64.b64decode(data + pad, validate=True)
+
+
 def password_hash(password, salt=None):
-    salt = salt or secrets.token_hex(16)
-    digest = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1)
-    return f"{salt}:{digest.hex()}"
+    if salt is None:
+        salt_bytes = secrets.token_bytes(16)
+    elif isinstance(salt, str) and salt.startswith("$scrypt$"):
+        raise ValueError("Pass salt bytes via token_bytes path only")
+    else:
+        # allow hex salt only for tests/internal; production always passes None
+        salt_bytes = bytes.fromhex(salt) if len(salt) == 32 and all(c in "0123456789abcdef" for c in salt) else _b64decode(salt)
+    digest = hashlib.scrypt(
+        password.encode(), salt=salt_bytes, n=2**SCRYPT_LN, r=SCRYPT_R, p=SCRYPT_P,
+        maxmem=SCRYPT_MAXMEM,
+    )
+    return f"$scrypt$ln={SCRYPT_LN},r={SCRYPT_R},p={SCRYPT_P}${_b64(salt_bytes)}${_b64(digest)}"
+
+
+def _parse_phc(encoded):
+    # $scrypt$ln=17,r=8,p=1$salt$digest — malformed input returns None, never raises.
+    try:
+        parts = encoded.split("$")
+        if len(parts) != 5 or parts[1] != "scrypt":
+            return None
+        params = {}
+        for piece in parts[2].split(","):
+            key, value = piece.split("=", 1)
+            params[key] = value
+        return (
+            int(params["ln"]),
+            int(params["r"]),
+            int(params["p"]),
+            _b64decode(parts[3]),
+            parts[4],
+        )
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def verify_password(password, encoded):
-    return hmac.compare_digest(password_hash(password, encoded.split(":", 1)[0]), encoded)
+    try:
+        if not isinstance(password, str) or not isinstance(encoded, str):
+            return False
+        if encoded.startswith("$scrypt$"):
+            parsed = _parse_phc(encoded)
+            if parsed is None:
+                return False
+            ln, r, p, salt, digest_b64 = parsed
+            digest = hashlib.scrypt(
+                password.encode(), salt=salt, n=2**ln, r=r, p=p, maxmem=SCRYPT_MAXMEM,
+            )
+            return hmac.compare_digest(_b64(digest), digest_b64)
+        if ":" not in encoded:
+            return False
+        salt_hex, digest_hex = encoded.split(":", 1)
+        digest = hashlib.scrypt(
+            password.encode(), salt=bytes.fromhex(salt_hex), n=LEGACY_N, r=8, p=1,
+        )
+        return hmac.compare_digest(digest.hex(), digest_hex)
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+
+def password_needs_rehash(encoded):
+    if not isinstance(encoded, str) or not encoded.startswith("$scrypt$"):
+        return True
+    parsed = _parse_phc(encoded)
+    if parsed is None:
+        return True
+    ln, r, p, _, _ = parsed
+    return (ln, r, p) != (SCRYPT_LN, SCRYPT_R, SCRYPT_P)
 
 
 def migrate():
@@ -80,6 +158,40 @@ def create_workspace(workspace):
         db.execute("INSERT INTO workspaces (id, name) VALUES (%s, %s)", (uuid4(), workspace))
 
 
+def validate_password(password):
+    if not 12 <= len(password) <= 256:
+        raise ValueError("Provide a password of 12–256 characters")
+
+
+def change_account_password(email, new_password):
+    email = email.strip().lower()
+    validate_password(new_password)
+    with connect() as db:
+        row = db.execute("SELECT id FROM accounts WHERE email = %s FOR UPDATE", (email,)).fetchone()
+        if row is None:
+            raise ValueError("Account does not exist")
+        db.execute(
+            "UPDATE accounts SET password_hash = %s WHERE id = %s",
+            (password_hash(new_password), row["id"]),
+        )
+        db.execute("DELETE FROM login_sessions WHERE account_id = %s", (row["id"],))
+
+
+def disable_account(email):
+    email = email.strip().lower()
+    with connect() as db:
+        row = db.execute(
+            "UPDATE accounts SET disabled_at = now() WHERE email = %s AND disabled_at IS NULL RETURNING id",
+            (email,),
+        ).fetchone()
+        if row is None:
+            exists = db.execute("SELECT 1 FROM accounts WHERE email = %s", (email,)).fetchone()
+            if exists is None:
+                raise ValueError("Account does not exist")
+            return
+        db.execute("DELETE FROM login_sessions WHERE account_id = %s", (row["id"],))
+
+
 def provision_account(email, password, workspace):
     email = email.strip().lower()
     if not email or len(email) > 254:
@@ -89,8 +201,7 @@ def provision_account(email, password, workspace):
         if row is None:
             raise ValueError("Workspace does not exist. Create it with create-workspace.")
         if password is not None:
-            if not 12 <= len(password) <= 256:
-                raise ValueError("Provide a password of 12–256 characters")
+            validate_password(password)
             db.execute(
                 "INSERT INTO accounts (id, email, password_hash) VALUES (%s, %s, %s)",
                 (uuid4(), email, password_hash(password)),
@@ -122,6 +233,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("migrate")
     commands.add_parser("create-workspace").add_argument("workspace")
+    for name in ("change-password", "disable-user"):
+        commands.add_parser(name).add_argument("email")
     for name in ("add-user", "add-member", "promote-admin"):
         command = commands.add_parser(name)
         command.add_argument("email")
@@ -130,6 +243,11 @@ def main():
     try:
         if args.command == "migrate":
             migrate()
+        elif args.command == "change-password":
+            password = os.environ.get("PLATFORM_NEW_PASSWORD") or getpass.getpass("New password: ")
+            change_account_password(args.email, password)
+        elif args.command == "disable-user":
+            disable_account(args.email)
         elif not args.workspace.strip():
             parser.error("Provide a workspace name")
         elif args.command == "create-workspace":

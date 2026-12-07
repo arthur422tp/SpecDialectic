@@ -7,14 +7,16 @@ workflows with typed patch validation. See the [design documents](README.md)
 for the project scope.
 
 ```sh
-uv sync
-PYTHONPATH=src uv run python -m unittest discover -s tests -v
+uv sync --locked
+uv run python -m unittest discover -s tests -v
 ```
+
+`uv sync --locked` installs the `specdialectic` package, so imports of `discovery` do not need `PYTHONPATH=src`. The older `PYTHONPATH=src` prefix still works before the package is installed. The terminal entry point is `specdialectic`; workspace administration is `specdialectic-platform-db`.
 
 Run a B+R turn locally and print the compiled graph as Mermaid:
 
 ```sh
-PYTHONPATH=src uv run python - <<'PY'
+uv run python - <<'PY'
 from discovery.graph import build_br
 from discovery.state import Action, Preview, Review
 
@@ -56,7 +58,7 @@ support JSON mode. Leave `DISCOVERY_MODEL_API_KEY` empty if authentication
 is unnecessary. A bearer key requires HTTPS.
 
 ```sh
-PYTHONPATH=src uv run --env-file .env python - <<'PY'
+uv run --env-file .env python - <<'PY'
 import os
 from discovery.llm import ChatCompletionsModel, build_model_b
 
@@ -84,7 +86,7 @@ draft, pass the latest recommendation to `discovery.confirm`.
 ## Interactive CLI
 
 ```sh
-PYTHONPATH=src uv run --env-file .env python main.py
+uv run --locked --env-file .env specdialectic
 ```
 
 The interactive terminal asks for missing model settings and lets you choose Quick discovery or Independent review. Scripted runs can use `--arm b`, `--arm br`, or `--arm a` (conversation-only baseline). Export in A saves the visible conversation as Markdown.
@@ -116,7 +118,7 @@ correction and a report with an unresolved data-access check.
 
 ```sh
 for arm in a b br; do
-  PYTHONPATH=src uv run --env-file .env python main.py --arm "$arm" \
+  uv run --locked --env-file .env specdialectic --arm "$arm" \
     < tests/fixtures/discovery/requester-stop.txt
 done
 ```
@@ -128,7 +130,7 @@ for pilot case selection, adaptive requester simulation, and blind scoring.
 
 ```sh
 mkdir -p test-output
-PYTHONPATH=src uv run --env-file .env python -m discovery.evaluation \
+uv run --env-file .env python -m discovery.evaluation \
   --manifest tests/fixtures/evaluation/aa-development.json \
   --trace test-output/aa-smoke.jsonl
 ```
@@ -197,7 +199,7 @@ assignments. Scoring and simulation are charged to their respective roles.
 The browser HTML, CSS and JavaScript live in the root `frontend/` directory.
 
 ```sh
-PYTHONPATH=src uv run --locked --env-file .env python -m discovery.web
+uv run --locked --env-file .env python -m discovery.web
 ```
 
 Open [the local pilot](http://127.0.0.1:8765). Choose Quick discovery or Independent review before starting a conversation. Set the model in the local browser if it was not configured in the environment. Each browser can
@@ -271,17 +273,21 @@ Copy `.env.template` to `.env` and set a unique `POSTGRES_PASSWORD`. Start
 the database, migration job and app, then open the dashboard at port 8766.
 If no model was supplied via environment variables, run
 `docker compose logs app` to find the one-time setup code. Enter it in the
-dashboard along with the model settings. The server stores the shared API
-key in PostgreSQL, so restrict access to the database and its backups.
+dashboard along with the model settings. The server encrypts that shared
+API key with `PLATFORM_SETTINGS_KEY` (a Fernet key) before writing it to
+PostgreSQL. Generate one with
+`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+and keep it beside database backups: a backup without this key cannot
+recover the API key. Restrict access to the database, the key, and backups.
 Environment settings override the saved configuration when provided.
 
 Start Compose with the first command below. The remaining commands create the workspace and two accounts.
 
 ```sh
 docker compose up -d --build
-docker compose exec app /app/.venv/bin/python -m discovery.platform_db create-workspace Demo
-docker compose exec app /app/.venv/bin/python -m discovery.platform_db add-user requester@example.com --workspace Demo
-docker compose exec app /app/.venv/bin/python -m discovery.platform_db add-user rd@example.com --workspace Demo
+docker compose exec app /app/.venv/bin/specdialectic-platform-db create-workspace Demo
+docker compose exec app /app/.venv/bin/specdialectic-platform-db add-user requester@example.com --workspace Demo
+docker compose exec app /app/.venv/bin/specdialectic-platform-db add-user rd@example.com --workspace Demo
 ```
 
 The `add-user` command prompts privately for a password and requires an
@@ -290,9 +296,22 @@ Wiki. To grant an existing account access to another workspace or promote
 a member, run the corresponding command.
 
 ```sh
-docker compose exec app /app/.venv/bin/python -m discovery.platform_db add-member rd@example.com --workspace Demo
-docker compose exec app /app/.venv/bin/python -m discovery.platform_db promote-admin rd@example.com --workspace Demo
+docker compose exec app /app/.venv/bin/specdialectic-platform-db add-member rd@example.com --workspace Demo
+docker compose exec app /app/.venv/bin/specdialectic-platform-db promote-admin rd@example.com --workspace Demo
 ```
+
+Account maintenance commands invalidate all active sessions for the affected
+account:
+
+```sh
+docker compose exec app /app/.venv/bin/specdialectic-platform-db change-password requester@example.com
+docker compose exec app /app/.venv/bin/specdialectic-platform-db disable-user requester@example.com
+```
+
+`change-password` prompts privately unless `PLATFORM_NEW_PASSWORD` is set.
+`disable-user` prevents future logins. An authenticated platform client can
+send the `logout_all` action to invalidate every login session for its account,
+including the current one.
 
 A workspace member can start a project with
 another workspace member. The creator maintains that project's Wiki, and both

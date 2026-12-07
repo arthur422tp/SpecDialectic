@@ -22,11 +22,14 @@ from .errors import UserInputError
 from .export import render_draft
 from .llm import build_web_graph
 from .model_setup import environment_model, make_model, model_settings, session_strategy
+from .settings_crypto import decrypt_model_settings, encrypt_model_settings
 from .platform_db import (
     connect,
     password_hash,
+    password_needs_rehash,
     reserve_login_attempt,
     token_digest,
+    validate_password,
     verify_password,
 )
 from .public_lookup import startup_lookup
@@ -154,10 +157,11 @@ class PlatformHandler(HealthHandler):
         try:
             settings = model_settings(data)
             model = make_model(settings)
+            stored = encrypt_model_settings(settings)
             with connect() as db:
                 saved = db.execute(
                     """INSERT INTO platform_model_settings (settings) VALUES (%s)
-                       ON CONFLICT (singleton) DO NOTHING RETURNING singleton""", (Jsonb(settings),),
+                       ON CONFLICT (singleton) DO NOTHING RETURNING singleton""", (Jsonb(stored),),
                 ).fetchone()
         except UserInputError as error:
             self.send_json(400, {"error": str(error)})
@@ -238,10 +242,24 @@ class PlatformHandler(HealthHandler):
             email = email.strip().lower()
             if not reserve_login_attempt(db, self.client_ip(), email):
                 return 429, {"error": "登入請求過多，請稍後再試。"}, {"Retry_After": "300"}
-            account = db.execute("SELECT * FROM accounts WHERE email = %s", (email,)).fetchone()
-            valid = verify_password(password, account["password_hash"] if account else DUMMY_PASSWORD_HASH)
-            if not account or not valid:
+            account = db.execute(
+                "SELECT id, email, password_hash, disabled_at FROM accounts WHERE email = %s",
+                (email,),
+            ).fetchone()
+            encoded = account["password_hash"] if account else DUMMY_PASSWORD_HASH
+            valid = verify_password(password, encoded)
+            if account and password_needs_rehash(encoded):
+                verify_password(password, DUMMY_PASSWORD_HASH)
+            if not account or not valid or account["disabled_at"] is not None:
                 return 401, {"error": "帳號或密碼不正確。"}, {}
+            if password_needs_rehash(account["password_hash"]):
+                updated = db.execute(
+                    """UPDATE accounts SET password_hash = %s
+                       WHERE id = %s AND password_hash = %s AND disabled_at IS NULL""",
+                    (password_hash(password), account["id"], account["password_hash"]),
+                )
+                if updated.rowcount == 0:
+                    return 401, {"error": "帳號或密碼不正確。"}, {}
             token = secrets.token_urlsafe(32)
             db.execute("DELETE FROM login_sessions WHERE token_hash = %s OR expires_at <= now()", (token_hash,))
             db.execute("INSERT INTO login_sessions (token_hash, account_id) VALUES (%s, %s)",
@@ -249,11 +267,34 @@ class PlatformHandler(HealthHandler):
             return 200, {"ok": True}, {"Set_Cookie": f"platform_login={token}; Max-Age=604800{cookie}"}
         account = db.execute(
             """SELECT a.id, a.email FROM login_sessions l JOIN accounts a ON a.id = l.account_id
-               WHERE l.token_hash = %s AND l.expires_at > now()""", (token_hash,),
+               WHERE l.token_hash = %s AND l.expires_at > now() AND a.disabled_at IS NULL""",
+            (token_hash,),
         ).fetchone()
         if not account:
             return 401, {"error": "請先登入。"}, {}
         user = account["id"]
+        if action == "logout_all":
+            db.execute("DELETE FROM login_sessions WHERE account_id = %s", (user,))
+            return 200, {"ok": True}, {"Set_Cookie": f"platform_login=; Max-Age=0{cookie}"}
+        if action == "change_password":
+            current, new = data.get("current_password"), data.get("new_password")
+            if not isinstance(current, str) or not isinstance(new, str):
+                return 400, {"error": "資料格式有誤。"}, {}
+            row = db.execute("SELECT password_hash FROM accounts WHERE id = %s", (user,)).fetchone()
+            if row is None or not verify_password(current, row["password_hash"]):
+                return 401, {"error": "帳號或密碼不正確。"}, {}
+            try:
+                validate_password(new)
+            except ValueError:
+                return 400, {"error": "密碼須為 12–256 字元。"}, {}
+            updated = db.execute(
+                "UPDATE accounts SET password_hash = %s WHERE id = %s AND password_hash = %s",
+                (password_hash(new), user, row["password_hash"]),
+            )
+            if updated.rowcount == 0:
+                return 401, {"error": "帳號或密碼不正確。"}, {}
+            db.execute("DELETE FROM login_sessions WHERE account_id = %s", (user,))
+            return 200, {"ok": True}, {"Set_Cookie": f"platform_login=; Max-Age=0{cookie}"}
         if action == "logout":
             db.execute("DELETE FROM login_sessions WHERE token_hash = %s", (token_hash,))
             return 200, {"ok": True}, {"Set_Cookie": f"platform_login=; Max-Age=0{cookie}"}
@@ -535,6 +576,59 @@ class PlatformHandler(HealthHandler):
         )
 
 
+def _store_encrypted_model_settings(plain):
+    with connect() as db:
+        db.execute(
+            "UPDATE platform_model_settings SET settings = %s",
+            (Jsonb(encrypt_model_settings(plain)),),
+        )
+
+
+def migrate_plaintext_model_settings():
+    if not os.environ.get("PLATFORM_SETTINGS_KEY"):
+        return
+    try:
+        with connect() as db:
+            record = db.execute("SELECT settings FROM platform_model_settings").fetchone()
+        if record is None:
+            return
+        stored = record["settings"]
+        if "api_key" not in stored or not stored.get("api_key"):
+            return
+        plain = decrypt_model_settings(stored)
+        if plain.get("api_key"):
+            _store_encrypted_model_settings(plain)
+    except psycopg.Error:
+        logging.error("Could not migrate plaintext platform model settings")
+        raise RuntimeError("Could not migrate plaintext platform model settings") from None
+    except UserInputError as error:
+        logging.error("Could not migrate plaintext platform model settings: %s", error)
+        raise RuntimeError("Could not migrate plaintext platform model settings") from None
+
+
+def load_stored_model():
+    with connect() as db:
+        record = db.execute("SELECT settings FROM platform_model_settings").fetchone()
+    if record is None:
+        return None, False
+    try:
+        plain = decrypt_model_settings(record["settings"])
+        model = make_model(plain)
+        if "api_key" in record["settings"] and plain.get("api_key"):
+            _store_encrypted_model_settings(plain)
+        return model, False
+    except (UserInputError, psycopg.Error) as error:
+        if isinstance(error, psycopg.Error):
+            logging.error("Stored model settings need repair: plaintext migration failed")
+        else:
+            logging.error("Stored model settings need repair: %s", error)
+        print(
+            "Stored model settings need repair. Check PLATFORM_SETTINGS_KEY or reset the model configuration.",
+            flush=True,
+        )
+        return None, True
+
+
 def main():
     origin = os.environ.get("PLATFORM_ORIGIN", "http://127.0.0.1:8766")
     strategy = os.getenv("DISCOVERY_WEB_STRATEGY", "b")
@@ -546,12 +640,12 @@ def main():
             "to use forwarded client addresses for login rate limits."
         )
     model = environment_model()
+    repair = False
     if model is None:
-        with connect() as db:
-            record = db.execute("SELECT settings FROM platform_model_settings").fetchone()
-        if record is not None:
-            model = make_model(record["settings"])
-    setup_token = secrets.token_urlsafe(24) if model is None else None
+        model, repair = load_stored_model()
+    else:
+        migrate_plaintext_model_settings()
+    setup_token = secrets.token_urlsafe(24) if model is None and not repair else None
     address = (os.getenv("PLATFORM_BIND", "127.0.0.1"), int(os.getenv("PLATFORM_PORT", "8766")))
     with PlatformServer(
         address, origin=origin, model=model, lookup=lookup,
