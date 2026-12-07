@@ -7,8 +7,8 @@ from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
 
-from .errors import UserInputError
 from .domain import RequirementItem
+from .errors import UserInputError
 from .llm import ModelResponse
 
 

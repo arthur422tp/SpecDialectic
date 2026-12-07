@@ -76,7 +76,10 @@ class SearchAdapterTests(unittest.TestCase):
         from unittest.mock import patch
 
         from discovery.public_lookup import (
-            search_brave, search_chat_completions, search_gemini, search_responses,
+            search_brave,
+            search_chat_completions,
+            search_gemini,
+            search_responses,
         )
 
         annotation = {"type": "url_citation", "title": "Official docs",

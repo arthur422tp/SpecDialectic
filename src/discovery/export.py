@@ -6,7 +6,6 @@ from html import escape
 from .domain import RequirementItem
 from .state import Snapshot
 
-
 STATUS_LABELS = {
     "exploring": "Exploration in progress",
     "paused": "Paused",

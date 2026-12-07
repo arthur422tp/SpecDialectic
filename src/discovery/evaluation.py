@@ -18,10 +18,15 @@ from uuid import uuid4
 from pydantic import Field, model_validator
 
 from .domain import DomainType, Text
-from .llm import ChatCompletionsModel, ModelCall, ModelResponse, ModelResponseError, error_detail
+from .llm import (
+    ChatCompletionsModel,
+    ModelCall,
+    ModelResponse,
+    ModelResponseError,
+    error_detail,
+)
 from .runner import ARM_BUILDERS, private_file, record, turn_fields
 from .state import Snapshot
-
 
 FINALIZE = "Please summarize my goal, current choice and why, and what remains unknown."
 Comparison = Literal["aa", "paired"]
