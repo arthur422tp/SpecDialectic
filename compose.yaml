@@ -1,6 +1,7 @@
 services:
   db:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: dialectic
       POSTGRES_DB: dialectic
@@ -25,6 +26,7 @@ services:
         condition: service_healthy
   app:
     build: .
+    restart: unless-stopped
     env_file: .env
     environment:
       <<: *database

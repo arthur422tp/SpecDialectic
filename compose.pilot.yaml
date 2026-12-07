@@ -1,6 +1,7 @@
 services:
   pilot:
     build: .
+    restart: unless-stopped
     command:
       - /app/.venv/bin/python
       - -m
