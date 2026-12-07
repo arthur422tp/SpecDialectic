@@ -1,50 +1,52 @@
 # SpecDialectic
 
-[繁體中文](#zh-hant) · [English](#english) · [開發與部署 / Development & deployment](docs/DEVELOPMENT.md)
+[繁體中文](#zh-hant) · [English](#english)
 
 <a id="zh-hant"></a>
 
 ## 繁體中文
 
-### 平台的目的
+提需求的人和寫程式的人之間常常有落差。需求方可能還沒想清楚、一上來就給做法、沒考慮到資料或技術限制，或是範圍改了自己沒發現。工程就得反覆追問、重估、重做。
 
-SpecDialectic 幫產品、營運和工程團隊在開工前釐清需求。需求方用對話說明要解決的問題，AI 助手追問會影響範圍的事項，並同步整理草稿。團隊可以看出**已決定什麼、有哪些問題還沒回答，以及由誰驗證**。
+聊天適合一起發想，專案工具適合管已經寫好的需求。這份 side project 想試中間這一段：從一個模糊的想法裡，問出會影響範圍的問題，讓需求方自己做選擇，也讓工程知道下一步做什麼。這件事有沒有比直接聊天更好，還在試驗，見下方「目前的份量」。
 
-需求方送審時，平台會保留當下的草稿版本。工程團隊可以根據這份版本回覆技術限制或建議的下一步，需求方再決定是否採納。草稿可下載為 Markdown。多人平台另提供帳號、工作區、專案 Wiki 與可持久保存的交接紀錄。
-
-### 成熟度
-
-此專案目前是 **pilot**。公開評估只有 2 個案例，且由 AI 代理扮演需求方；詳見 [試驗報告](docs/AI_PROXY_PILOT_2026-12-06.md)。結構化探索加獨立審查是否優於一般對話，**尚未被證據支持**。請以實驗工具視之，勿當作已驗證的生產需求平台。
-
-### 快速開始
-
-在 repo 根目錄任選一種啟動方式。這些單機試用方式都不需要先建 `.env`。
-
-| 方式 | 指令 |
-| --- | --- |
-| 本機瀏覽器，需 Python 3.11+ 與 uv | `uv run --locked python -m discovery.web` |
-| Docker 瀏覽器，需 Docker Compose | `docker compose -f compose.pilot.yaml up --build` |
-| 終端機，需 Python 3.11+ 與 uv | `uv run --locked specdialectic` |
-
-`uv sync --locked` 會安裝 `specdialectic` 套件，因此 `uv run --locked python -m discovery.web` 不需要再設 `PYTHONPATH=src`。舊的 `PYTHONPATH=src uv run --locked python main.py` 仍可使用。
-
-瀏覽器開啟 [http://127.0.0.1:8765](http://127.0.0.1:8765)。第一次開始對話時，填入支援 JSON 模式的 **Chat Completions 完整網址、模型名稱與選填的 API 金鑰**。終端機版會互動詢問同樣的資訊。使用金鑰時，模型端點須使用 HTTPS。
-
-每次開新對話，可選 **快速探索**，讓助手邊聊邊更新草稿，或選 **獨立審查**，多一步檢查待確認事項，並在適合時請你確認草稿。單機試用版重新啟動後需重新設定模型。需要帳號、多方交接和持久儲存時，請使用 [多人平台](docs/DEVELOPMENT.md#multi-project-platform-via-docker-compose)。
+SpecDialectic 把這段對話留在畫面上。你用平常的方式描述想做的事，草稿在旁邊更新，分開三件事：**已經決定的、還沒回答的、該由誰去查**。要開工時，把當下這一版交給工程。他們回技術限制或建議的下一步，你再決定採不採納。草稿可以下載成 Markdown。
 
 <a id="example"></a>
 
-### 使用範例
+### 舉個例子：股票到價提醒
 
-需求方提出「我想做一個股票到價提醒」。助手追問第一版支援哪些市場、到價後是否重複提醒。確認需求後，草稿記下「自選台股、iPhone 推播、每個設定價只提醒一次」，並把行情延遲和授權列為工程團隊待驗證的問題。
+有人說：「我想做一個股票到價提醒。」
 
-![探索對話與同步更新的需求草稿 / Discovery conversation beside its draft](docs/images/discovery.png)
+助手先問第一版做哪些市場，以及價格來回穿過設定價時要不要每次都響。聊完，草稿記著：自選台股、iPhone 推播、每個設定價只提醒一次。行情延遲和授權則留給工程去查。
 
-送審後，工程團隊可寫下「先做單次提醒原型」，再回覆需求方哪些技術條件還要查證。
+![探索對話與同步更新的需求草稿](docs/images/discovery.png)
 
-![工程端的送審草稿、技術備註與可編輯回覆 / Submitted draft, technical notes, and editable reply](docs/images/rd-handoff.png)
+送審之後，工程可以回「先做單次提醒的原型」，並寫下還要查證的條件。
 
-*截圖來自實際介面，使用合成對話與示範模型回覆。*
+![工程端的送審草稿、技術備註與可編輯回覆](docs/images/rd-handoff.png)
+
+*畫面來自實際介面，對話是示範。*
+
+### 在自己的電腦上跑
+
+在 repo 根目錄任選一種。這三種都不必先建 `.env`。需要 Python 3.11+ 與 [uv](https://docs.astral.sh/uv/)，或 Docker Compose。
+
+| 方式 | 指令 |
+| --- | --- |
+| 本機瀏覽器 | `uv run --locked python -m discovery.web` |
+| Docker 瀏覽器 | `docker compose -f compose.pilot.yaml up --build` |
+| 終端機 | `uv run --locked specdialectic` |
+
+瀏覽器打開 [http://127.0.0.1:8765](http://127.0.0.1:8765)。第一次對話填上支援 JSON 模式的 Chat Completions 完整網址、模型名稱，以及選填的 API 金鑰。有金鑰時網址要用 HTTPS。可選快速探索（邊聊邊改草稿）或獨立審查（多一步檢查還沒回答的問題）。
+
+金鑰、重新啟動、多人帳號與工作區的注意事項在 [試用說明](docs/TRY.md)。開發、測試與部署在 [開發與部署](docs/DEVELOPMENT.md)。
+
+### 目前的份量
+
+公開評估只有 2 個案例，需求方是 AI 扮演的。結構化探索加獨立審查有沒有比普通聊天更好，還沒有證據。可以拿一個你真的在考慮的題目試看看。過程與限制見 [試驗報告](docs/AI_PROXY_PILOT_2026-12-06.md)。
+
+[設計文件](docs/README.md) · [回報問題或試用心得](https://github.com/arthur422tp/SpecDialectic/issues)
 
 ---
 
@@ -52,39 +54,34 @@ SpecDialectic 幫產品、營運和工程團隊在開工前釐清需求。需求
 
 ## English
 
-### What SpecDialectic is for
+People who ask for software and people who build it often start from different pictures. The requester may not yet know what they want, may jump straight to a solution, may miss a data or technical limit, or may change the scope without noticing. Engineering then asks again, reestimates, and reworks.
 
-SpecDialectic helps product, operations, and engineering teams clarify requirements before implementation. The requester explains the problem in a conversation. An AI assistant asks questions that can change the scope and updates a structured draft alongside it. The team can see **what’s decided, what’s open, and who needs to verify it**.
+Chat is good for thinking out loud. Project tools are good once a requirement already exists. This side project tries the stretch between them: take a fuzzy idea, ask the questions that can change the scope, help the requester make their own choice, and leave engineering with a next step. Whether that beats an ordinary conversation is still an experiment. See “Where it stands” below.
 
-When the requester hands off a draft, SpecDialectic keeps the submitted revision. Engineering can respond with technical constraints or a proposed next step, and the requester can accept or return the reply. Drafts export to Markdown. The team platform adds accounts, workspaces, project Wikis, and persistent handoff records.
+SpecDialectic keeps that conversation on screen. You describe the work in ordinary language, and a draft updates beside it: **what is decided, what is still open, and who should check it**. When it is time to build, that revision goes to engineering. They reply with a constraint or a next step, and you accept or return it. The draft downloads as Markdown.
 
-### Maturity
+### Example: a stock price alert
 
-This project is a **pilot**. The public evaluation covers only 2 cases, and an AI agent played the requester; see the [pilot report](docs/AI_PROXY_PILOT_2026-12-06.md). Whether structured discovery plus independent review beats an ordinary conversation is **not yet supported by evidence**. Treat this as an experimental tool, not a validated production requirements platform.
+Someone says they want an alert when a stock hits a price. The assistant asks which markets belong in the first version, and whether a price that crosses the target again should alert every time. The draft records Taiwan stocks, an iPhone push, and one alert per target price. Data latency and licensing stay with engineering to verify.
 
-### Quick start
+The [screenshots above](#example) show that conversation, then an engineering reply that proposes a one-time alert prototype and names what still needs checking. The pictures are the real interface. The dialogue is a demonstration.
 
-Choose a command from the repository root. The single-machine options need no `.env` file.
+### Run it
+
+From the repository root, pick one. None of these needs an `.env` file. You need Python 3.11+ and [uv](https://docs.astral.sh/uv/), or Docker Compose.
 
 | Run with | Command |
 | --- | --- |
-| Local browser, with Python 3.11+ and uv | `uv run --locked python -m discovery.web` |
-| Docker browser, with Docker Compose | `docker compose -f compose.pilot.yaml up --build` |
-| Interactive terminal, with Python 3.11+ and uv | `uv run --locked specdialectic` |
+| Local browser | `uv run --locked python -m discovery.web` |
+| Docker browser | `docker compose -f compose.pilot.yaml up --build` |
+| Terminal | `uv run --locked specdialectic` |
 
-`uv sync --locked` installs the `specdialectic` package, so `uv run --locked python -m discovery.web` works without `PYTHONPATH=src`. The older `PYTHONPATH=src uv run --locked python main.py` form still works.
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765). On the first conversation, enter a Chat Completions URL that supports JSON mode, a model name, and an API key if the service requires one. A key requires HTTPS. Choose quick discovery to update the draft as you talk, or independent review for an extra check of open questions.
 
-Open [http://127.0.0.1:8765](http://127.0.0.1:8765) for the browser version. Enter a **full Chat Completions URL**, **model name**, and **API key if required**. The endpoint needs JSON mode and must use HTTPS if you supply a key. The interactive terminal asks for the same details. The current browser interface is in Traditional Chinese.
+Notes on keys, restarts, accounts, and workspaces are in [Try it locally](docs/TRY.md). Development, tests, and deployment are in [Development and deployment](docs/DEVELOPMENT.md).
 
-For each new conversation, choose **Quick discovery** to update the draft as you talk, or **Independent review** for an extra check of open issues and a draft confirmation prompt when appropriate. The single-machine pilot asks for model settings again after a restart. For accounts, shared handoffs, and persistent storage, use the [team platform](docs/DEVELOPMENT.md#multi-project-platform-via-docker-compose).
+### Where it stands
 
-### Example
+The public evaluation has 2 cases, and an AI agent played the requester. There is no evidence yet that structured discovery plus an independent review beats an ordinary conversation. Try it on a problem you are actually considering. The [pilot report](docs/AI_PROXY_PILOT_2026-12-06.md) records the limits.
 
-A requester wants a stock price alert. The assistant asks which market to support in the first release and whether the alert should repeat. The resulting draft records Taiwan stocks, iPhone push notifications, and one alert per target price. It assigns data latency and licensing to engineering for verification. In the [screenshots](#example), engineering can propose a one-time alert prototype and spell out what still needs checking.
-
-## 延伸閱讀 · Learn more
-
-- [開發、CLI、測試與部署 · Development, CLI, testing, and deployment](docs/DEVELOPMENT.md)
-- [產品設計與架構 · Product design and architecture](docs/README.md)
-- [試驗與原始紀錄 · Pilot report and raw records](docs/AI_PROXY_PILOT_2026-12-06.md)
-- [回報問題或分享試用心得 · Report an issue or share feedback](https://github.com/arthur422tp/SpecDialectic/issues)
+[Design notes](docs/README.md) · [Issues and feedback](https://github.com/arthur422tp/SpecDialectic/issues)

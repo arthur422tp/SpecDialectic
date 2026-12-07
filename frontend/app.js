@@ -86,6 +86,7 @@ function renderDraft(snapshot) {
     const group = snapshot.draft_items.filter((item) => item.category === category);
     if (!group.length) continue;
     const section = document.createElement("section");
+    if (category === "open_question") section.className = "draft-open";
     const title = document.createElement("h3");
     title.textContent = label;
     const list = document.createElement("ul");
