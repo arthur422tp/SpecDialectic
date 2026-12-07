@@ -103,7 +103,7 @@ class DiscoveryGraph:
         }
         extra = dict(configurable or {})
         config = (
-            {"configurable": {"thread_id": str(session_id), **extra}}
+            {"configurable": {**extra, "thread_id": str(session_id)}}
             if self._checkpointer is not None or extra
             else None
         )

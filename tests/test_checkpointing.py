@@ -34,6 +34,31 @@ class CheckpointingTests(unittest.TestCase):
 
             self.assertEqual(serde.loads_typed((kind, payload)), attempt)
 
+    def test_turn_ignores_configurable_thread_id_override(self):
+        saver = _saver()
+        graph = build_a(reply=lambda _state: Action("ok"), checkpointer=saver)
+        seen = {}
+        original = graph.graph.invoke
+
+        def invoke(payload, config):
+            seen["config"] = config
+            return original(payload, config)
+
+        graph.graph.invoke = invoke
+        graph.turn(
+            "session-1",
+            "hello",
+            configurable={"thread_id": "other-session", "retrieve": lambda _text: {}},
+        )
+
+        self.assertEqual(seen["config"]["configurable"]["thread_id"], "session-1")
+        self.assertIsNotNone(
+            saver.get_tuple({"configurable": {"thread_id": "session-1"}}),
+        )
+        self.assertIsNone(
+            saver.get_tuple({"configurable": {"thread_id": "other-session"}}),
+        )
+
     def test_retrieve_callable_is_not_stored_in_checkpoint_channels(self):
         saver = _saver()
         graph = build_b(
