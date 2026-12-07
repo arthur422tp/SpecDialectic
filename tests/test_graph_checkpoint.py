@@ -77,6 +77,87 @@ class GraphCheckpointTests(unittest.TestCase):
             lengths.append(len(outcome.model_attempts))
         self.assertEqual(lengths, [3, 3, 3, 3])
 
+    def test_review_graph_moves_review_and_repair_off_parent(self):
+        from discovery.graph import build_review_graph
+
+        def review(state):
+            return Review("continue", "ok")
+
+        graph = build_br(
+            extract=lambda state: {"operations": []},
+            review=review,
+            plan=lambda state: Action("ok"),
+            repair=lambda state: {"operations": []},
+            lookup=lambda: (),
+        )
+        parent = set(graph.graph.get_graph().nodes)
+        self.assertIn("run_review_graph", parent)
+        self.assertIn("offer_public_lookup", parent)
+        self.assertIn("lookup_public_information", parent)
+        self.assertNotIn("review_discovery", parent)
+        self.assertNotIn("repair_recording_gaps", parent)
+
+        child = set(build_review_graph(
+            review=review, repair=lambda state: {"operations": []},
+        ).get_graph().nodes)
+        self.assertIn("review_discovery", child)
+        self.assertIn("repair_recording_gaps", child)
+        self.assertNotIn("offer_public_lookup", child)
+        self.assertNotIn("lookup_public_information", child)
+
+    def test_review_subgraph_does_not_double_count_repair_attempts(self):
+        def model(prompt, raw):
+            context = json.loads(raw)
+            message = context["current_message"]
+            if "Repair only open questions" in prompt:
+                item = context["preview"][0]
+                return json.dumps({"operations": [{
+                    "op": "revise_item", "op_id": "repair", "item_id": item["id"],
+                    "reason": "Record the requester answer",
+                    "changes": {
+                        "category": "context", "content": "Show daily charts.",
+                        "evidence_ids": [message["id"]],
+                        "verification": "not_applicable", "verification_owner": None,
+                    },
+                }]})
+            if "Independently evaluate" in prompt:
+                if message["text"] == "Daily charts.":
+                    return json.dumps({
+                        "verdict": "converged", "rationale": "Answered.",
+                        "findings": [{
+                            "description": "Chart period is answered but still open.",
+                            "owner": "pm", "user_actionable": False,
+                            "decision_impact": "Draft is stale.",
+                            "evidence_ids": [message["id"]],
+                            "item_ids": [context["preview"][0]["id"]],
+                            "suggested_mode": None, "recording_gap": True,
+                        }],
+                    })
+                return '{"verdict":"converged","rationale":"Initial draft.","findings":[]}'
+            if "Follow the review" in prompt:
+                return '{"mode":"summarize","reply":"Draft ready."}'
+            if message["text"] == "Daily charts.":
+                return '{"operations":[]}'
+            return json.dumps({"operations": [{
+                "op": "add_item", "op_id": "question",
+                "item": {
+                    "category": "open_question", "content": "Which chart period?",
+                    "source": "human", "evidence_ids": [message["id"]],
+                    "verification": "unverified", "verification_owner": "pm",
+                },
+            }]})
+
+        graph = build_model_br(model, checkpointer=InMemorySaver())
+        graph.turn("chart", "I need a chart.")
+        outcome = graph.turn("chart", "Daily charts.")
+        ids = [attempt.id for attempt in outcome.model_attempts]
+        self.assertEqual(
+            [attempt.stage for attempt in outcome.model_attempts],
+            ["extract", "review", "repair", "plan"],
+        )
+        self.assertLessEqual(len(outcome.model_attempts), 4)
+        self.assertEqual(len(ids), len(set(ids)))
+
 
 if __name__ == "__main__":
     unittest.main()

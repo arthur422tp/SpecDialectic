@@ -196,6 +196,89 @@ def route_after_load(builder: StateGraph, proposal_node: str) -> None:
     )
 
 
+# Fields the review subgraph may change. The parent wrapper publishes only
+# values that differ from its input, plus attempt ids the child did not already
+# have. The child is invoked directly (not mounted as a LangGraph subgraph
+# node) so a parent checkpointer cannot re-apply the child's accumulated
+# model_attempts through the shared reducer.
+_REVIEW_INCREMENT_KEYS = (
+    "review",
+    "preview",
+    "error",
+    "transient_failure",
+    "action_warning",
+    "review_before_plan_failure",
+)
+
+
+def build_review_graph(
+    *,
+    review: Callable[[DiscoveryGraphState], Review],
+    repair: Callable[[DiscoveryGraphState], object] | None = None,
+    validate: Callable[[DiscoveryGraphState], Preview] = validate_domain_patch,
+    max_attempts: int = 4,
+):
+    """Review, then recording-gap repair. Lookup stays on the parent graph."""
+    builder = StateGraph(DiscoveryGraphState)
+    builder.add_node("review_discovery", partial(nodes.review_discovery, review=review))
+    builder.add_edge(START, "review_discovery")
+
+    def route_after_review(state: DiscoveryGraphState) -> str:
+        result = state["review"]
+        if (
+            repair is not None
+            and result.verdict in ("continue", "converged")
+            and any(finding.recording_gap for finding in result.findings)
+        ):
+            return "repair_recording_gaps"
+        return END
+
+    if repair is not None:
+        builder.add_node(
+            "repair_recording_gaps",
+            partial(
+                nodes.repair_recording_gaps,
+                repair=repair,
+                validate=validate,
+                max_attempts=max_attempts,
+            ),
+        )
+        builder.add_edge("repair_recording_gaps", END)
+        builder.add_conditional_edges(
+            "review_discovery",
+            route_after_review,
+            ["repair_recording_gaps", END],
+        )
+    else:
+        builder.add_edge("review_discovery", END)
+    return builder.compile()
+
+
+def _incremental_review_update(before: DiscoveryGraphState, after: DiscoveryGraphState) -> dict:
+    update = {}
+    for key in _REVIEW_INCREMENT_KEYS:
+        if key in after and after.get(key) != before.get(key):
+            update[key] = after[key]
+    seen = {attempt.id for attempt in before.get("model_attempts") or ()}
+    fresh = [
+        attempt
+        for attempt in after.get("model_attempts") or ()
+        if attempt.id not in seen
+    ]
+    if fresh:
+        update["model_attempts"] = fresh
+    return update
+
+
+def _review_graph_node(compiled):
+    def run_review_graph(state: DiscoveryGraphState) -> dict:
+        child_state = dict(state)
+        child_state["model_attempts"] = list(state.get("model_attempts") or ())
+        return _incremental_review_update(state, compiled.invoke(child_state))
+
+    return run_review_graph
+
+
 def build_a(
     *,
     reply: Callable[[DiscoveryGraphState], Action],
@@ -265,7 +348,10 @@ def build_br(
     sessions: dict[str, Session] = {}
     builder = common_graph(sessions, validate)
     builder.add_node("extract_patch", partial(nodes.extract_patch, extract=extract))
-    builder.add_node("review_discovery", partial(nodes.review_discovery, review=review))
+    review_graph = build_review_graph(
+        review=review, repair=repair, validate=validate, max_attempts=max_attempts,
+    )
+    builder.add_node("run_review_graph", _review_graph_node(review_graph))
     builder.add_node("plan_and_reply", partial(nodes.plan_and_reply, plan=plan))
     builder.add_node("compose_confirmation", partial(nodes.plan_and_reply, plan=plan))
     builder.add_node("explain_blockers", nodes.blocked_reply)
@@ -284,7 +370,7 @@ def build_br(
             {"lookup": "lookup_public_information", "pause": "pause", "extract": entry},
         )
     route_on_error(builder, "extract_patch", "validate_patch")
-    route_on_error(builder, "validate_patch", "review_discovery")
+    route_on_error(builder, "validate_patch", "run_review_graph")
     routes = {
         "continue": "plan_and_reply",
         "converged": "compose_confirmation",
@@ -293,21 +379,13 @@ def build_br(
     }
 
     def after_review(state: DiscoveryGraphState) -> str:
-        review = state["review"]
-        if repair is not None and review.verdict in ("continue", "converged") and any(
-            finding.recording_gap for finding in review.findings
-        ):
-            return "repair_recording_gaps"
-        return after_repair(state)
-
-    def after_repair(state: DiscoveryGraphState) -> str:
-        review = state["review"]
-        if lookup is not None and len(state.get("model_attempts", ())) < max_attempts and review.verdict in ("continue", "converged") and any(
+        result = state["review"]
+        if lookup is not None and len(state.get("model_attempts", ())) < max_attempts and result.verdict in ("continue", "converged") and any(
             finding.public_lookup and not finding.user_actionable and not finding.recording_gap
-            for finding in review.findings
+            for finding in result.findings
         ):
             return "offer_public_lookup"
-        return routes[review.verdict]
+        return routes[result.verdict]
 
     destinations = list(routes.values())
     if lookup is not None:
@@ -322,16 +400,7 @@ def build_br(
             "lookup_public_information", lambda state: routes[state["review"].verdict],
             list(routes.values()),
         )
-    if repair is not None:
-        destinations.append("repair_recording_gaps")
-        builder.add_node("repair_recording_gaps", partial(
-            nodes.repair_recording_gaps, repair=repair, validate=validate, max_attempts=max_attempts,
-        ))
-        builder.add_conditional_edges(
-            "repair_recording_gaps", after_repair,
-            [node for node in destinations if node != "repair_recording_gaps"],
-        )
-    builder.add_conditional_edges("review_discovery", after_review, destinations)
+    builder.add_conditional_edges("run_review_graph", after_review, destinations)
     route_on_error(builder, "plan_and_reply", "commit_turn")
     route_on_error(builder, "compose_confirmation", "commit_turn")
     builder.add_edge("explain_blockers", "commit_turn")
