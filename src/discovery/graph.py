@@ -5,6 +5,7 @@ from dataclasses import replace
 from functools import partial
 from uuid import uuid4
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 
 from . import nodes
@@ -53,6 +54,7 @@ class DiscoveryGraph:
         *,
         command: TurnCommand = "message",
         lookup_turn_id: str | None = None,
+        configurable: dict | None = None,
     ) -> TurnOutcome:
         if lookup_turn_id is not None:
             session = self._sessions.get(session_id, Session())
@@ -99,9 +101,10 @@ class DiscoveryGraph:
             "model_attempts": [],
             "public_lookup_approved": lookup_turn_id is not None,
         }
+        extra = dict(configurable or {})
         config = (
-            {"configurable": {"thread_id": str(session_id)}}
-            if self._checkpointer is not None
+            {"configurable": {"thread_id": str(session_id), **extra}}
+            if self._checkpointer is not None or extra
             else None
         )
         state = self.graph.invoke(payload, config)
@@ -207,17 +210,39 @@ def build_a(
     return DiscoveryGraph(builder, sessions, control_intent, checkpointer)
 
 
+def _retrieve_node(fallback: Callable[[str], dict] | None):
+    def retrieve_knowledge(state: DiscoveryGraphState, config: RunnableConfig):
+        configurable = config.get("configurable") or {} if isinstance(config, dict) else {}
+        if isinstance(configurable, dict) and "retrieve" in configurable:
+            retrieve = configurable.get("retrieve")
+        else:
+            retrieve = fallback
+        if retrieve is None:
+            return {}
+        message = state.get("user_message")
+        return {"scoped_knowledge": retrieve(message.text if message else "")}
+
+    return retrieve_knowledge
+
+
 def build_b(
     *,
     propose: Callable[[DiscoveryGraphState], Proposal],
     validate: Callable[[DiscoveryGraphState], Preview] = validate_domain_patch,
     control_intent: ControlIntent = recognize_control,
     checkpointer=None,
+    retrieve: Callable[[str], dict] | None = None,
+    configurable_retrieve: bool = False,
 ) -> DiscoveryGraph:
     sessions: dict[str, Session] = {}
     builder = common_graph(sessions, validate)
     builder.add_node("propose_direct", partial(nodes.propose_direct, propose=propose))
-    route_after_load(builder, "propose_direct")
+    entry = "propose_direct"
+    if retrieve is not None or configurable_retrieve:
+        entry = "retrieve_knowledge"
+        builder.add_node(entry, _retrieve_node(retrieve))
+        builder.add_edge(entry, "propose_direct")
+    route_after_load(builder, entry)
     route_on_error(builder, "propose_direct", "validate_patch")
     route_on_error(builder, "validate_patch", "commit_turn")
     return DiscoveryGraph(builder, sessions, control_intent, checkpointer)
@@ -233,6 +258,7 @@ def build_br(
     lookup: Callable[[], tuple[PublicSource, ...]] | None = None,
     max_attempts: int = 4,
     retrieve: Callable[[str], dict[str, object]] | None = None,
+    configurable_retrieve: bool = False,
     control_intent: ControlIntent = recognize_control,
     checkpointer=None,
 ) -> DiscoveryGraph:
@@ -244,13 +270,9 @@ def build_br(
     builder.add_node("compose_confirmation", partial(nodes.plan_and_reply, plan=plan))
     builder.add_node("explain_blockers", nodes.blocked_reply)
     entry = "extract_patch"
-    if retrieve is not None:
-        def retrieve_knowledge(state: DiscoveryGraphState) -> DiscoveryGraphState:
-            message = state["user_message"]
-            return {"scoped_knowledge": retrieve(message.text if message else "")}
-
+    if retrieve is not None or configurable_retrieve:
         entry = "retrieve_knowledge"
-        builder.add_node(entry, retrieve_knowledge)
+        builder.add_node(entry, _retrieve_node(retrieve))
         builder.add_edge(entry, "extract_patch")
     if lookup is None:
         route_after_load(builder, entry)

@@ -16,7 +16,7 @@ from uuid import uuid4
 from .domain import RequirementItem
 from .errors import UserInputError
 from .export import render_draft
-from .llm import build_web_graph
+from .llm import build_web_graph, get_or_build_graph
 from .model_setup import environment_model, make_model, model_settings, session_strategy
 from .public_lookup import startup_lookup
 from .rd_review import Handoff, build_rd_reply_graph, review_text
@@ -108,7 +108,14 @@ class PilotSession:
             ],
         }
 
-    def apply(self, data):
+    def apply(self, data, *, retrieve=None):
+        def turn(*args, **kwargs):
+            if retrieve is not None:
+                extra = dict(kwargs.get("configurable") or {})
+                extra["retrieve"] = retrieve
+                kwargs["configurable"] = extra
+            return self.graph.turn(*args, **kwargs)
+
         before = self.graph.export_snapshot(self.id)
         action = data.get("action")
         fields = {}
@@ -120,7 +127,7 @@ class PilotSession:
             if before.status not in ("exploring", "awaiting_confirmation"):
                 raise UserInputError("請先繼續探索。")
             with turn_deadline():
-                outcome = self.graph.turn(self.id, text.strip())
+                outcome = turn(self.id, text.strip())
             fields = turn_fields(before, outcome)
             self.lookup_offer = (
                 outcome.snapshot.messages[-1].turn_id if outcome.public_lookup_status == "offered"
@@ -133,7 +140,7 @@ class PilotSession:
             fields["lookup_offer"] = offer
             if action == "lookup":
                 with turn_deadline():
-                    outcome = self.graph.turn(self.id, lookup_turn_id=offer)
+                    outcome = turn(self.id, lookup_turn_id=offer)
                 fields.update(turn_fields(before, outcome))
             self.lookup_offer = None
         elif action == "review_decision":
@@ -145,7 +152,7 @@ class PilotSession:
         elif action == "pause":
             if before.status not in ("exploring", "awaiting_confirmation"):
                 raise UserInputError("目前無法暫停。")
-            outcome = self.graph.turn(self.id, command="pause")
+            outcome = turn(self.id, command="pause")
             self.lookup_offer = None
             fields = turn_fields(before, outcome)
         elif action == "resume":
@@ -178,6 +185,7 @@ class PilotServer(BoundedHTTPServer):
         self.origin = origin
         self.access_code = access_code
         self.sessions = {}
+        self.graphs = {}
         self.handoffs = {}
         self.rd_graph = build_rd_reply_graph(self.complete)
         self.sessions_lock = Lock()
@@ -194,6 +202,10 @@ class PilotServer(BoundedHTTPServer):
                 continue
             try:
                 del self.sessions[session_id]
+                compiled = self.graphs.get(session.strategy)
+                remembered = getattr(compiled, "_sessions", None)
+                if remembered is not None:
+                    remembered.pop(session_id, None)
                 if session.handoff:
                     self.handoffs.pop(session.handoff.token, None)
                 session.trace.close()
@@ -204,6 +216,12 @@ class PilotServer(BoundedHTTPServer):
         if self.model is None:
             raise UserInputError("請先完成模型設定。")
         return self.model.complete(*args)
+
+    def graph_for(self, strategy):
+        return get_or_build_graph(
+            self.graphs, strategy,
+            lambda name: build_web_graph(name, self.complete, lookup=self.lookup),
+        )
 
     def start_session(self, data=None):
         data = data or {}
@@ -217,7 +235,7 @@ class PilotServer(BoundedHTTPServer):
             if len(self.sessions) >= MAX_SESSIONS:
                 raise UserInputError("測試場次已額滿。")
             session_id = uuid4().hex
-            graph = build_web_graph(strategy, self.complete, lookup=self.lookup)
+            graph = self.graph_for(strategy)
             trace = open(self.trace_dir / f"{session_id}.jsonl", "x", encoding="utf-8", opener=private_file)
             session = PilotSession(graph, trace, strategy=strategy)
             session.id = session_id

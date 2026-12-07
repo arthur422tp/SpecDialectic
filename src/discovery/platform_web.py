@@ -20,7 +20,7 @@ from pydantic import TypeAdapter
 
 from .errors import UserInputError
 from .export import render_draft
-from .llm import build_web_graph
+from .llm import build_web_graph, get_or_build_graph
 from .model_setup import environment_model, make_model, model_settings, session_strategy
 from .settings_crypto import decrypt_model_settings, encrypt_model_settings
 from .platform_db import (
@@ -61,6 +61,7 @@ class PlatformServer(BoundedHTTPServer):
         self.origin = origin
         self.model = model
         self.lookup = lookup
+        self.graphs = {}
         self.setup_token = setup_token
         self.rd_graph = build_rd_reply_graph(self.complete)
         super().__init__(address, PlatformHandler)
@@ -70,6 +71,14 @@ class PlatformServer(BoundedHTTPServer):
         if self.model is None:
             raise UserInputError("請先完成模型設定。")
         return self.model.complete(*args)
+
+    def graph_for(self, strategy):
+        return get_or_build_graph(
+            self.graphs, strategy,
+            lambda name: build_web_graph(
+                name, self.complete, lookup=self.lookup, configurable_retrieve=True,
+            ),
+        )
 
 
 class HealthHandler(PilotHandler):
@@ -520,10 +529,7 @@ class PlatformHandler(HealthHandler):
         if action not in ("view", "explore", "handoff"):
             return 403, {"error": "需求方只能操作探索與交接。"}, {}
         strategy = row["strategy"] or self.server.strategy
-        graph = build_web_graph(
-            strategy, self.server.complete, lookup=self.server.lookup,
-            retrieve=lambda text: self.retrieve_knowledge(db, row, text),
-        )
+        graph = self.server.graph_for(strategy)
         pilot = PilotSession(graph, io.StringIO(), strategy=strategy)
         pilot.id = str(session_id)
         graph.restore_session(pilot.id, restore_state(row))
@@ -545,7 +551,7 @@ class PlatformHandler(HealthHandler):
             if not isinstance(command, dict):
                 raise UserInputError("請提供探索操作。")
             before = graph.export_snapshot(pilot.id)
-            pilot.apply(command)
+            pilot.apply(command, retrieve=lambda text: self.retrieve_knowledge(db, row, text))
             after = graph.export_snapshot(pilot.id)
             if after.revision != before.revision:
                 changed = tuple(item for item in after.items if item not in before.items)
@@ -563,6 +569,7 @@ class PlatformHandler(HealthHandler):
         view = pilot.view()
         if view["handoff"]:
             view["handoff"]["invite"] = f"/rd?session={session_id}"
+        graph._sessions.pop(pilot.id, None)
         return 200, view, {}
 
     @staticmethod
