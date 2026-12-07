@@ -23,3 +23,6 @@ discovery-draft.md
 /coverage.xml
 /htmlcov/
 .worktrees/
+
+# Local Postgres dumps
+backups/

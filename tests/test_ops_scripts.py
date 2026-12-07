@@ -36,6 +36,30 @@ class OpsScriptsTests(unittest.TestCase):
         text = (ROOT / "compose.pilot.yaml").read_text()
         self.assertEqual(service_keys(text, "pilot")["restart"], "unless-stopped")
 
+    def test_backup_restore_scripts_exist(self):
+        backup = ROOT / "scripts" / "backup-postgres.sh"
+        restore = ROOT / "scripts" / "restore-postgres.sh"
+        self.assertTrue(backup.is_file())
+        self.assertTrue(restore.is_file())
+        self.assertTrue(backup.stat().st_mode & 0o111)
+        self.assertTrue(restore.stat().st_mode & 0o111)
+
+    def test_backup_script_contract(self):
+        text = (ROOT / "scripts" / "backup-postgres.sh").read_text()
+        self.assertIn("pg_dump", text)
+        self.assertIn("gzip", text)
+        self.assertIn("backups/dialectic-", text)
+
+    def test_restore_script_contract(self):
+        text = (ROOT / "scripts" / "restore-postgres.sh").read_text()
+        self.assertIn("--yes", text)
+        self.assertIn("Refusing to restore without --yes", text)
+        self.assertIn("docker compose exec -T db psql", text)
+
+    def test_backups_dir_gitignored(self):
+        text = (ROOT / ".gitignore").read_text()
+        self.assertRegex(text, r"(?m)^backups/$")
+
 
 if __name__ == "__main__":
     unittest.main()
