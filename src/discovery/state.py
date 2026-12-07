@@ -5,8 +5,8 @@ from typing import Annotated, Literal, TypedDict
 from uuid import uuid4
 
 from .control import SessionControlEvent
-from .public_lookup import PublicSource
 from .domain import AppliedOperation, RejectedOperation, RequirementItem
+from .public_lookup import PublicSource
 
 Status = Literal["exploring", "awaiting_confirmation", "paused", "completed"]
 Verdict = Literal["continue", "converged", "blocked", "inconclusive"]

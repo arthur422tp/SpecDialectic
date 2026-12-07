@@ -1,7 +1,12 @@
 import unittest
 from decimal import Decimal
 
-from discovery.evaluation import BudgetExceeded, LunaBudget, SessionLimits, SessionBudget
+from discovery.evaluation import (
+    BudgetExceeded,
+    LunaBudget,
+    SessionBudget,
+    SessionLimits,
+)
 from discovery.llm import ModelResponse
 
 

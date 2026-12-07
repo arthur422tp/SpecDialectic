@@ -9,7 +9,6 @@ from uuid import uuid4
 from discovery.platform_db import password_hash, password_needs_rehash, verify_password
 from discovery.platform_web import DUMMY_PASSWORD_HASH, PlatformHandler
 
-
 BAD_LOGIN = "帳號或密碼不正確。"
 PASSWORD = "test-only-password"
 REPLACEMENT = "replacement-password"

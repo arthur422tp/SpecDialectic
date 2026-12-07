@@ -15,8 +15,8 @@ from .domain import (
     AddItem,
     AppliedOperation,
     NewItemFields,
-    RejectItem,
     RejectedOperation,
+    RejectItem,
     RequirementItem,
     RequirementPatch,
     ReviseItem,
@@ -37,7 +37,6 @@ from .state import (
     TargetRef,
     TurnOutcome,
 )
-
 
 CHECKPOINT_ALLOWLIST = (
     Action,

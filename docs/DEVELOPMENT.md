@@ -277,8 +277,9 @@ dashboard along with the model settings. The server encrypts that shared
 API key with `PLATFORM_SETTINGS_KEY` (a Fernet key) before writing it to
 PostgreSQL. Generate one with
 `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
-and keep it beside database backups: a backup without this key cannot
-recover the API key. Restrict access to the database, the key, and backups.
+Store that key separately from database dumps: a backup without this key
+cannot recover the API key. Restrict access to the database, the key, and
+backups.
 Environment settings override the saved configuration when provided.
 
 The migration command also runs `PostgresSaver.setup()` after the application
@@ -365,6 +366,34 @@ rules maintained by the workspace administrator and project creator respectively
 The platform supplies applicable published rules to Discovery as scoped context.
 Compose binds to localhost and retains its PostgreSQL volume across restarts.
 
+### Restart, backup, and restore
+
+`compose.yaml` sets `restart: unless-stopped` on `db` and `app`.
+`compose.pilot.yaml` sets the same policy on `pilot`. The `migrate` job
+is one-shot and has no restart policy.
+
+`./scripts/backup-postgres.sh` writes a timestamped dump to
+`backups/dialectic-YYYYMMDD-HHMMSS.sql.gz`. That directory is gitignored.
+Dumps use `pg_dump --clean --if-exists`, so they include `DROP` statements and a restore can replace an existing schema.
+Keep `PLATFORM_SETTINGS_KEY` in a separate store from these files. A dump
+without the key cannot decrypt the saved API key.
+
+Restore drill: stop the app, restore one dump, then start the app again.
+Omit `--yes` and the restore script refuses to run.
+
+```sh
+docker compose stop app
+./scripts/restore-postgres.sh --yes backups/dialectic-YYYYMMDD-HHMMSS.sql.gz
+docker compose start app
+```
+
+For a thin Postgres check, with a reachable database:
+
+```sh
+TEST_PLATFORM_POSTGRES=1 uv run python -m unittest tests.test_platform_postgres tests.test_checkpointing -v
+```
+
+The CI unittest job already sets `TEST_PLATFORM_POSTGRES=1`.
 
 ### Platform HTTPS and health
 

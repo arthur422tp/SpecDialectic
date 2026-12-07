@@ -17,7 +17,6 @@ from discovery.platform_web import (
 )
 from discovery.settings_crypto import encrypt_model_settings
 
-
 ENDPOINT = "https://model.example.invalid/v1/chat/completions"
 MODEL = "test-model"
 API_KEY = "secret-key"

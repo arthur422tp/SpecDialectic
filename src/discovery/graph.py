@@ -10,6 +10,7 @@ from langgraph.graph import END, START, StateGraph
 
 from . import nodes
 from .control import ControlIntent, SessionControlEvent, recognize_control
+from .public_lookup import PublicSource
 from .state import (
     Action,
     DiscoveryGraphState,
@@ -23,7 +24,6 @@ from .state import (
     TurnCommand,
     TurnOutcome,
 )
-from .public_lookup import PublicSource
 from .validation import validate_domain_patch
 
 

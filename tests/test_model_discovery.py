@@ -2,9 +2,15 @@ import json
 import unittest
 from unittest.mock import patch
 
-from discovery.export import render_draft
 from discovery.domain import RequirementPatch
-from discovery.llm import ChatCompletionsModel, ModelResponse, ModelResponseError, build_model_b, build_model_br
+from discovery.export import render_draft
+from discovery.llm import (
+    ChatCompletionsModel,
+    ModelResponse,
+    ModelResponseError,
+    build_model_b,
+    build_model_br,
+)
 
 
 class ScriptedModel:

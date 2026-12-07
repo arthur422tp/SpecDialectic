@@ -24,7 +24,6 @@ from .errors import UserInputError
 from .export import render_draft
 from .llm import build_web_graph, get_or_build_graph
 from .model_setup import environment_model, make_model, model_settings, session_strategy
-from .settings_crypto import decrypt_model_settings, encrypt_model_settings
 from .platform_db import (
     connect,
     password_hash,
@@ -36,6 +35,7 @@ from .platform_db import (
 )
 from .public_lookup import startup_lookup
 from .rd_review import Handoff, build_rd_reply_graph, review_text
+from .settings_crypto import decrypt_model_settings, encrypt_model_settings
 from .state import Session
 from .transport import turn_deadline
 from .web import ASSETS, MAX_BODY_BYTES, BoundedHTTPServer, PilotHandler, PilotSession

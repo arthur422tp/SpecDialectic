@@ -8,7 +8,6 @@ from socket import SHUT_RDWR, socket
 from threading import Timer
 from time import monotonic
 
-
 _deadline = ContextVar("discovery_deadline", default=None)
 
 
