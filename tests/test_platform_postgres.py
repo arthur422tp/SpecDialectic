@@ -217,17 +217,28 @@ class PlatformPostgresTests(unittest.TestCase):
             stop(server, thread)
 
 
+        from cryptography.fernet import Fernet
+
+        key = Fernet.generate_key().decode()
         server, thread = start(model=None, setup_token="setup-only")
         try:
             fields = {"endpoint": "https://model.example.invalid/v1/chat/completions",
                       "model": "test-model", "api_key": "test-key"}
             self.assertEqual(request(None, path="/api/setup", setup_token="wrong", **fields)[0], 403)
-            self.assertEqual(request(None, path="/api/setup", setup_token="setup-only", **fields)[:2],
-                             (200, {"ok": True}))
+            with patch.dict(os.environ, {"PLATFORM_SETTINGS_KEY": ""}):
+                status, payload, _ = request(None, path="/api/setup", setup_token="setup-only", **fields)
+            self.assertEqual(status, 400, payload)
+            self.assertIn("PLATFORM_SETTINGS_KEY", payload["error"])
+            with patch.dict(os.environ, {"PLATFORM_SETTINGS_KEY": key}):
+                self.assertEqual(request(None, path="/api/setup", setup_token="setup-only", **fields)[:2],
+                                 (200, {"ok": True}))
             self.assertEqual(request(None, path="/api/setup", setup_token="setup-only", **fields)[0], 403)
             with connect() as db:
                 saved = db.execute("SELECT settings FROM platform_model_settings").fetchone()
-                self.assertEqual(saved["settings"], fields)
+                self.assertNotIn("api_key", saved["settings"])
+                self.assertIn("api_key_enc", saved["settings"])
+                self.assertEqual(saved["settings"]["model"], "test-model")
+                self.assertEqual(saved["settings"]["endpoint"], fields["endpoint"])
         finally:
             stop(server, thread)
 

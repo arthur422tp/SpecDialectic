@@ -22,6 +22,7 @@ from .errors import UserInputError
 from .export import render_draft
 from .llm import build_web_graph
 from .model_setup import environment_model, make_model, model_settings, session_strategy
+from .settings_crypto import decrypt_model_settings, encrypt_model_settings
 from .platform_db import (
     connect,
     password_hash,
@@ -154,10 +155,11 @@ class PlatformHandler(HealthHandler):
         try:
             settings = model_settings(data)
             model = make_model(settings)
+            stored = encrypt_model_settings(settings)
             with connect() as db:
                 saved = db.execute(
                     """INSERT INTO platform_model_settings (settings) VALUES (%s)
-                       ON CONFLICT (singleton) DO NOTHING RETURNING singleton""", (Jsonb(settings),),
+                       ON CONFLICT (singleton) DO NOTHING RETURNING singleton""", (Jsonb(stored),),
                 ).fetchone()
         except UserInputError as error:
             self.send_json(400, {"error": str(error)})
@@ -535,6 +537,30 @@ class PlatformHandler(HealthHandler):
         )
 
 
+def load_stored_model():
+    with connect() as db:
+        record = db.execute("SELECT settings FROM platform_model_settings").fetchone()
+    if record is None:
+        return None, False
+    try:
+        plain = decrypt_model_settings(record["settings"])
+        model = make_model(plain)
+        if "api_key" in record["settings"] and plain.get("api_key"):
+            with connect() as db:
+                db.execute(
+                    "UPDATE platform_model_settings SET settings = %s",
+                    (Jsonb(encrypt_model_settings(plain)),),
+                )
+        return model, False
+    except UserInputError as error:
+        logging.error("Stored model settings need repair: %s", error)
+        print(
+            "Stored model settings need repair. Check PLATFORM_SETTINGS_KEY or reset the model configuration.",
+            flush=True,
+        )
+        return None, True
+
+
 def main():
     origin = os.environ.get("PLATFORM_ORIGIN", "http://127.0.0.1:8766")
     strategy = os.getenv("DISCOVERY_WEB_STRATEGY", "b")
@@ -546,12 +572,10 @@ def main():
             "to use forwarded client addresses for login rate limits."
         )
     model = environment_model()
+    repair = False
     if model is None:
-        with connect() as db:
-            record = db.execute("SELECT settings FROM platform_model_settings").fetchone()
-        if record is not None:
-            model = make_model(record["settings"])
-    setup_token = secrets.token_urlsafe(24) if model is None else None
+        model, repair = load_stored_model()
+    setup_token = secrets.token_urlsafe(24) if model is None and not repair else None
     address = (os.getenv("PLATFORM_BIND", "127.0.0.1"), int(os.getenv("PLATFORM_PORT", "8766")))
     with PlatformServer(
         address, origin=origin, model=model, lookup=lookup,

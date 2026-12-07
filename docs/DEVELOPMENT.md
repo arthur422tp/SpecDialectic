@@ -271,8 +271,12 @@ Copy `.env.template` to `.env` and set a unique `POSTGRES_PASSWORD`. Start
 the database, migration job and app, then open the dashboard at port 8766.
 If no model was supplied via environment variables, run
 `docker compose logs app` to find the one-time setup code. Enter it in the
-dashboard along with the model settings. The server stores the shared API
-key in PostgreSQL, so restrict access to the database and its backups.
+dashboard along with the model settings. The server encrypts that shared
+API key with `PLATFORM_SETTINGS_KEY` (a Fernet key) before writing it to
+PostgreSQL. Generate one with
+`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+and keep it beside database backups: a backup without this key cannot
+recover the API key. Restrict access to the database, the key, and backups.
 Environment settings override the saved configuration when provided.
 
 Start Compose with the first command below. The remaining commands create the workspace and two accounts.
