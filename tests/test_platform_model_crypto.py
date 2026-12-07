@@ -186,3 +186,42 @@ class PlatformModelCryptoTests(unittest.TestCase):
             main()
         self.assertIsNone(captured["setup_token"])
         self.assertIsNone(captured["model"])
+
+    def test_main_migrates_plaintext_while_using_environment_model(self):
+        env_model = SimpleNamespace(_api_key="env-key")
+        db = _Db({"settings": {"endpoint": ENDPOINT, "model": MODEL, "api_key": API_KEY}})
+        captured = {}
+
+        class FakeServer:
+            def __init__(self, address, **kwargs):
+                captured["setup_token"] = kwargs["setup_token"]
+                captured["model"] = kwargs["model"]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def serve_forever(self):
+                return None
+
+        @contextmanager
+        def no_health(_port):
+            yield SimpleNamespace()
+
+        with patch.dict(os.environ, {"PLATFORM_SETTINGS_KEY": self.key}), patch(
+            "discovery.platform_web.environment_model", return_value=env_model
+        ), patch("discovery.platform_web.connect", return_value=db), patch(
+            "discovery.platform_web.PlatformServer", FakeServer
+        ), patch("discovery.platform_web.platform_health_server", no_health), patch(
+            "builtins.print"
+        ):
+            main()
+        self.assertIs(captured["model"], env_model)
+        self.assertIsNone(captured["setup_token"])
+        updates = [params for query, params in db.calls if "UPDATE" in query]
+        self.assertEqual(len(updates), 1)
+        stored = updates[0][0].obj
+        self.assertNotIn("api_key", stored)
+        self.assertIn("api_key_enc", stored)

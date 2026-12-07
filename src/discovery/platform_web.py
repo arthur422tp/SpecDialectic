@@ -537,6 +537,37 @@ class PlatformHandler(HealthHandler):
         )
 
 
+def _store_encrypted_model_settings(plain):
+    try:
+        with connect() as db:
+            db.execute(
+                "UPDATE platform_model_settings SET settings = %s",
+                (Jsonb(encrypt_model_settings(plain)),),
+            )
+    except psycopg.Error:
+        logging.error("Could not migrate plaintext platform model settings")
+
+
+def migrate_plaintext_model_settings():
+    if not os.environ.get("PLATFORM_SETTINGS_KEY"):
+        return
+    try:
+        with connect() as db:
+            record = db.execute("SELECT settings FROM platform_model_settings").fetchone()
+        if record is None:
+            return
+        stored = record["settings"]
+        if "api_key" not in stored or not stored.get("api_key"):
+            return
+        plain = decrypt_model_settings(stored)
+        if plain.get("api_key"):
+            _store_encrypted_model_settings(plain)
+    except psycopg.Error:
+        logging.error("Could not migrate plaintext platform model settings")
+    except UserInputError as error:
+        logging.error("Could not migrate plaintext platform model settings: %s", error)
+
+
 def load_stored_model():
     with connect() as db:
         record = db.execute("SELECT settings FROM platform_model_settings").fetchone()
@@ -546,11 +577,7 @@ def load_stored_model():
         plain = decrypt_model_settings(record["settings"])
         model = make_model(plain)
         if "api_key" in record["settings"] and plain.get("api_key"):
-            with connect() as db:
-                db.execute(
-                    "UPDATE platform_model_settings SET settings = %s",
-                    (Jsonb(encrypt_model_settings(plain)),),
-                )
+            _store_encrypted_model_settings(plain)
         return model, False
     except UserInputError as error:
         logging.error("Stored model settings need repair: %s", error)
@@ -575,6 +602,8 @@ def main():
     repair = False
     if model is None:
         model, repair = load_stored_model()
+    else:
+        migrate_plaintext_model_settings()
     setup_token = secrets.token_urlsafe(24) if model is None and not repair else None
     address = (os.getenv("PLATFORM_BIND", "127.0.0.1"), int(os.getenv("PLATFORM_PORT", "8766")))
     with PlatformServer(
