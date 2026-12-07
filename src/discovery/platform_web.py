@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.types.json import Jsonb
+from psycopg_pool import PoolTimeout
 from pydantic import TypeAdapter
 
 from .errors import UserInputError
@@ -45,7 +46,9 @@ DUMMY_PASSWORD_HASH = password_hash(secrets.token_hex(32))
 
 
 def restore_state(row):
-    if row["state_version"] != SESSION_VERSION:
+    # state_version is the optimistic write counter. SESSION_VERSION is the oldest blob we can read.
+    version = row["state_version"]
+    if type(version) is not int or version < SESSION_VERSION:
         raise ValueError("Unsupported persisted session version")
     return SESSION.validate_python(row["state"]) if row["state"] is not None else Session()
 
@@ -100,7 +103,7 @@ class HealthHandler(PilotHandler):
         try:
             with connect() as db:
                 db.execute("SELECT 1 FROM login_limits LIMIT 0")
-        except psycopg.Error:
+        except (psycopg.Error, PoolTimeout):
             self.send_json(503, {"ok": False})
         else:
             self.send_json(200, {"ok": True})
@@ -186,7 +189,7 @@ class PlatformHandler(HealthHandler):
         except UserInputError as error:
             self.send_json(400, {"error": str(error)})
             return
-        except psycopg.Error:
+        except (psycopg.Error, PoolTimeout):
             self.send_json(503, {"error": "暫時無法儲存設定，請稍後再試。"})
             return
         if saved is None:
@@ -248,7 +251,7 @@ class PlatformHandler(HealthHandler):
             self.send_json(409, {"error": "場次正在處理另一個操作，請稍後再試。"})
         except psycopg.IntegrityError:
             self.send_json(409, {"error": "資料重複或成員資格已變更。"})
-        except psycopg.Error:
+        except (psycopg.Error, PoolTimeout):
             self.send_json(503, {"error": "資料庫暫時無法處理，請稍後再試。"})
 
     def perform(self, db, action, data):
@@ -328,8 +331,8 @@ class PlatformHandler(HealthHandler):
         if action in ("wiki_view", "wiki_download", "wiki_save") and data.get("scope") != "session":
             return self.shared_wiki(db, user, action, data)
         session_id = UUID(str(data.get("id")))
-        # Take the in-memory graph lock before FOR UPDATE so an overlapping view
-        # does not make explore wait on that row lock.
+        # In-memory graph lock stays across explore. The row lock does not:
+        # explore reads without FOR UPDATE and writes with state_version CAS.
         graph_lock = (
             self.server.lock_for_session(session_id)
             if action in ("view", "explore", "handoff") else None
@@ -337,7 +340,7 @@ class PlatformHandler(HealthHandler):
         if graph_lock is not None:
             graph_lock.acquire()
         try:
-            lock = " FOR UPDATE OF s NOWAIT" if action in ("explore", "handoff", "rd_submit") else ""
+            lock = " FOR UPDATE OF s NOWAIT" if action in ("handoff", "rd_submit") else ""
             row = db.execute(
                 """SELECT s.* FROM discovery_sessions s JOIN project_members m
                    ON (m.project_id, m.account_id) = (s.project_id, %s)
@@ -584,10 +587,15 @@ class PlatformHandler(HealthHandler):
                     changed = tuple(item for item in after.items if item not in before.items)
                     self.record_wiki(db, session_id, after.revision, "draft",
                                      render_draft(replace(after, items=changed)))
-                db.execute(
-                    "UPDATE discovery_sessions SET state = %s, state_version = %s, lookup_offer = %s, updated_at = now() WHERE id = %s",
-                    (Jsonb(SESSION.dump_python(graph.export_session(pilot.id), mode="json")), SESSION_VERSION, pilot.lookup_offer, session_id),
+                expected = row["state_version"]
+                updated = db.execute(
+                    "UPDATE discovery_sessions SET state = %s, state_version = %s, lookup_offer = %s, updated_at = now() WHERE id = %s AND state_version = %s",
+                    (Jsonb(SESSION.dump_python(graph.export_session(pilot.id), mode="json")),
+                     expected + 1, pilot.lookup_offer, session_id, expected),
                 )
+                if getattr(updated, "rowcount", None) == 0:
+                    db.rollback()
+                    return 409, {"error": "場次正在處理另一個操作，請稍後再試。"}, {}
                 if command.get("action") == "review_decision":
                     db.execute("UPDATE handoffs SET decision = %s WHERE session_id = %s",
                                (pilot.handoff.decision, session_id))
@@ -636,7 +644,7 @@ def migrate_plaintext_model_settings():
         plain = decrypt_model_settings(stored)
         if plain.get("api_key"):
             _store_encrypted_model_settings(plain)
-    except psycopg.Error:
+    except (psycopg.Error, PoolTimeout):
         logging.error("Could not migrate plaintext platform model settings")
         raise RuntimeError("Could not migrate plaintext platform model settings") from None
     except UserInputError as error:
@@ -655,8 +663,8 @@ def load_stored_model():
         if "api_key" in record["settings"] and plain.get("api_key"):
             _store_encrypted_model_settings(plain)
         return model, False
-    except (UserInputError, psycopg.Error) as error:
-        if isinstance(error, psycopg.Error):
+    except (UserInputError, psycopg.Error, PoolTimeout) as error:
+        if isinstance(error, (psycopg.Error, PoolTimeout)):
             logging.error("Stored model settings need repair: plaintext migration failed")
         else:
             logging.error("Stored model settings need repair: %s", error)

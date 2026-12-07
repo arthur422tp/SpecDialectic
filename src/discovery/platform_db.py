@@ -7,17 +7,51 @@ import hashlib
 import hmac
 import os
 import secrets
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
+_pool = None
+_pool_guard = threading.Lock()
+
+
+def get_pool():
+    global _pool
+    with _pool_guard:
+        if _pool is None:
+            _pool = ConnectionPool(
+                min_size=0,
+                max_size=16,
+                timeout=5.0,
+                kwargs={"row_factory": dict_row, "connect_timeout": 5},
+                open=True,
+            )
+        return _pool
+
+
+def close_pool():
+    global _pool
+    with _pool_guard:
+        pool = _pool
+        _pool = None
+    if pool is not None:
+        pool.close()
+
+
+@contextmanager
+def pool_connection():
+    with get_pool().connection() as connection:
+        yield connection
 
 
 def connect():
-    return psycopg.connect(row_factory=dict_row, connect_timeout=5)
+    return pool_connection()
 
 
 def token_digest(token):
@@ -261,6 +295,8 @@ def main():
             provision_account(args.email, password, args.workspace)
     except (ValueError, psycopg.errors.UniqueViolation) as error:
         parser.error(str(error) if isinstance(error, ValueError) else "Account or workspace already exists")
+    finally:
+        close_pool()
 
 
 if __name__ == "__main__":

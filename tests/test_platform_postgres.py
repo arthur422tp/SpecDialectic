@@ -16,6 +16,7 @@ import psycopg
 from psycopg import sql
 
 from discovery.platform_db import (
+    close_pool,
     connect,
     create_workspace,
     migrate,
@@ -36,6 +37,7 @@ class PlatformPostgresTests(unittest.TestCase):
                 with patch.dict(os.environ, PGDATABASE=database):
                     self.exercise_platform()
             finally:
+                close_pool()
                 admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(database)))
 
     def exercise_platform(self):
