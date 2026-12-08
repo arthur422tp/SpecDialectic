@@ -287,7 +287,10 @@ SQL migrations. The platform enables durable LangGraph checkpoints whenever
 the standard `PGHOST`/`PGPORT`/`PGUSER`/`PGPASSWORD`/`PGDATABASE` variables
 are present. Checkpoints use the session UUID as
 `thread_id`; the application state in `discovery_sessions` remains
-authoritative. Checkpoint writes and the application transaction are not
+authoritative. Session JSON exposes a derived `lookup_offer`. Client actions
+`lookup`, `skip_lookup`, and `confirm` resume pending interrupt gates.
+`confirm` falls back to `DiscoveryGraph.confirm` if the checkpoint is missing.
+Gate behavior is covered by `tests.test_interrupt_gates`. Checkpoint writes and the application transaction are not
 atomic. A failed turn leaves the database snapshot as the source of truth.
 The application-level invariant is that the same session/thread must never run
 concurrently, including across replicas. Keep the in-process per-session

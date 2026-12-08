@@ -39,7 +39,7 @@ P0b Checklist 為業務狀態投影，而非模型自評；「已確認」必須
 
 將同一 Discovery Engine 接到 PM Workspace。左側 session/navigation、中央自然對話及草稿、右側可見且可編輯的狀態與 Checklist。使用者修正或撤銷經明確 application command 與同一 domain validation，避免以 LLM 直接覆寫。Checklist 是 committed state / confirmation 的 projection，不是模型評分。
 
-持久化交接試驗已選 PostgreSQL，與應用程式及 migrations 由 Docker Compose 啟動。P0b 可沿用該儲存基礎。引入 Postgres checkpointer 做執行狀態恢復；interrupt/resume gate 仍留待之後。Reviewer 預設是否啟用取決於 H4 與實測 latency。
+持久化交接試驗已選 PostgreSQL，與應用程式及 migrations 由 Docker Compose 啟動。P0b 可沿用該儲存基礎。引入 Postgres checkpointer 做執行狀態恢復。第 3 階段落地 turn-local lookup／confirm interrupt；streaming／server swap 留待後續批次。Reviewer 預設是否啟用取決於 H4 與實測 latency。
 
 ### 1.4 Domain concepts (from DOMAIN_MODEL §7)
 
@@ -52,7 +52,7 @@ P0a 是單程序、依序處理的 runner，同一 session 不會有並行 turn�
 - **Turn 重放冪等：** 已 commit 但 client 未收到回覆時，以原 turn ID 取回原 outcome，不重做 LLM 或 Patch；同 turn ID 搭配不同輸入時拒絕；區分同 ID retry 與使用者以新 turn ID 再次提交相同文字。
 - **Expected revision 檢查：** commit 時比對 base revision，拒絕過期候選。
 - **交付狀態：** QuestionEvent 的 `delivery: unknown | returned | failed`，以及 C 的 `previous_delivery_failed` 重問理由；`unknown` / `failed` 不視為確定已曝光。
-- **持久化與重啟恢復：** 持久化交接試驗選用 PostgreSQL；引入 Postgres checkpointer 做執行恢復。interrupt/resume gate 仍留待之後。
+- **持久化與重啟恢復：** 持久化交接試驗選用 PostgreSQL；引入 Postgres checkpointer 做執行恢復。第 3 階段落地 turn-local lookup／confirm interrupt；streaming／server swap 留待後續批次。
 
 ## 2. P0c — Negotiation MVP
 
@@ -66,7 +66,7 @@ RD 人工 Workspace、版本化 Markdown、正式追問、雙 Gate、必要的�
 
 **FR-007 — RD review [P0c manual; P1 AI-assisted].** RD 對特定已提交版本進行評估、補問與可行性確認，不覆寫 PM 草稿。P1 AI 只提出技術推論及建議，不代替 RD 批准。
 
-**FR-008 — Formal revisions.** P0c 加入不可變 submitted version、獨立 Review revision 與確認失效。執行框架 checkpoint 不作為業務版本；引入 Postgres checkpointer 做執行恢復，interrupt/resume gate 仍留待之後，且不引入 context epoch。
+**FR-008 — Formal revisions.** P0c 加入不可變 submitted version、獨立 Review revision 與確認失效。執行框架 checkpoint 不作為業務版本；引入 Postgres checkpointer 做執行恢復。第 3 階段落地 turn-local lookup／confirm interrupt；streaming／server swap 留待後續批次，且不引入 context epoch。
 
 **FR-009 — Formal decisions.** P0c 記錄正式決策者、適用版本、理由及時間；P1 再考慮完整 Ledger。
 

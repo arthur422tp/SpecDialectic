@@ -186,5 +186,6 @@ class DiscoveryGraphState(TypedDict, total=False):
     error: str
     transient_failure: bool
     committed_outcome: TurnOutcome
+    confirm_decision: dict
     response: str
     model_attempts: Annotated[list[ModelAttempt], merge_model_attempts]

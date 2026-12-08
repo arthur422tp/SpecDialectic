@@ -4,6 +4,7 @@ import logging
 import os
 from contextlib import contextmanager
 
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from psycopg.conninfo import make_conninfo
@@ -69,6 +70,10 @@ def checkpoint_serde():
     return JsonPlusSerializer(allowed_msgpack_modules=CHECKPOINT_ALLOWLIST)
 
 
+def default_checkpointer():
+    return InMemorySaver(serde=checkpoint_serde())
+
+
 def postgres_dsn(environ=None):
     environ = os.environ if environ is None else environ
     names = {
@@ -118,6 +123,22 @@ def platform_checkpoint_saver():
         yield saver
     finally:
         close_postgres_saver(saver)
+
+
+def pending_interrupts(graph, thread_id: str):
+    state = graph.get_state({"configurable": {"thread_id": str(thread_id)}})
+    values = []
+    for task in state.tasks or ():
+        values.extend(task.interrupts or ())
+    return tuple(values)
+
+
+def abandon_pending_thread(checkpointer, thread_id: str) -> None:
+    if checkpointer is None:
+        return
+    delete = getattr(checkpointer, "delete_thread", None)
+    if delete is not None:
+        delete(str(thread_id))
 
 
 def discard_stale_thread(saver, thread_id, db_revision):

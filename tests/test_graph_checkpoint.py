@@ -131,7 +131,8 @@ class GraphCheckpointTests(unittest.TestCase):
         )
         parent = set(graph.graph.get_graph().nodes)
         self.assertIn("run_review_graph", parent)
-        self.assertIn("offer_public_lookup", parent)
+        self.assertIn("lookup_gate", parent)
+        self.assertNotIn("offer_public_lookup", parent)
         self.assertIn("lookup_public_information", parent)
         self.assertNotIn("review_discovery", parent)
         self.assertNotIn("repair_recording_gaps", parent)
@@ -141,6 +142,7 @@ class GraphCheckpointTests(unittest.TestCase):
         ).get_graph().nodes)
         self.assertIn("review_discovery", child)
         self.assertIn("repair_recording_gaps", child)
+        self.assertNotIn("lookup_gate", child)
         self.assertNotIn("offer_public_lookup", child)
         self.assertNotIn("lookup_public_information", child)
 

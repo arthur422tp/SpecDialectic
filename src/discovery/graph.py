@@ -1,4 +1,4 @@
-"""Compile B and B+R per-turn graphs (one run per turn; optional checkpointer)."""
+"""Compile B and B+R per-turn graphs (one run per turn; optional checkpointer; turn-local interrupt gates; confirm falls back to DiscoveryGraph.confirm if no checkpoint)."""
 
 from collections.abc import Callable
 from dataclasses import replace
@@ -7,8 +7,10 @@ from uuid import uuid4
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
 
 from . import nodes
+from .checkpointing import abandon_pending_thread, pending_interrupts
 from .control import ControlIntent, SessionControlEvent, recognize_control
 from .public_lookup import PublicSource
 from .state import (
@@ -53,21 +55,9 @@ class DiscoveryGraph:
         text: str | None = None,
         *,
         command: TurnCommand = "message",
-        lookup_turn_id: str | None = None,
         configurable: dict | None = None,
     ) -> TurnOutcome:
-        if lookup_turn_id is not None:
-            session = self._sessions.get(session_id, Session())
-            messages = session.snapshot.messages
-            previous = session.latest_outcome
-            if (
-                text is not None or command != "message"
-                or session.snapshot.status not in ("exploring", "awaiting_confirmation")
-                or not messages or messages[-1].turn_id != lookup_turn_id
-                or previous is None or previous.public_lookup_status != "offered"
-            ):
-                raise ValueError("這次搜尋邀請已失效。")
-        elif command == "message":
+        if command == "message":
             if text is None or not text.strip():
                 raise ValueError("A message turn requires text")
         elif command not in ("pause", "stop", "budget_stop") or text is not None:
@@ -99,15 +89,35 @@ class DiscoveryGraph:
             "control_event": event,
             "user_message": user_message,
             "model_attempts": [],
-            "public_lookup_approved": lookup_turn_id is not None,
+            "public_lookup_approved": False,
         }
-        extra = dict(configurable or {})
-        config = (
-            {"configurable": {**extra, "thread_id": str(session_id)}}
-            if self._checkpointer is not None or extra
-            else None
+        if (
+            command == "message"
+            and self._checkpointer is not None
+            and pending_interrupts(self.graph, session_id)
+        ):
+            abandon_pending_thread(self._checkpointer, session_id)
+        state = self.graph.invoke(payload, self._invoke_config(session_id, configurable))
+        return self._outcome_from_invoke(session_id, state)
+
+    def resume_interrupt(self, session_id: str, value: dict) -> TurnOutcome:
+        if self._checkpointer is None:
+            raise ValueError("這次搜尋邀請已失效。")
+        state = self.graph.invoke(
+            Command(resume=value),
+            {"configurable": {"thread_id": str(session_id)}},
         )
-        state = self.graph.invoke(payload, config)
+        return self._outcome_from_invoke(session_id, state)
+
+    def _invoke_config(self, session_id: str, configurable: dict | None):
+        extra = dict(configurable or {})
+        if self._checkpointer is None and not extra:
+            return None
+        return {"configurable": {**extra, "thread_id": str(session_id)}}
+
+    def _outcome_from_invoke(self, session_id: str, state: dict) -> TurnOutcome:
+        if state.get("__interrupt__") and state.get("committed_outcome") is None:
+            return TurnOutcome(self.export_snapshot(session_id), "", None, (), None)
         return state["committed_outcome"]
 
     def export_session(self, session_id: str) -> Session:
@@ -154,9 +164,50 @@ class DiscoveryGraph:
         return snapshot
 
 
+def confirm_gate(state: DiscoveryGraphState) -> DiscoveryGraphState:
+    recommendation = state["committed_outcome"].snapshot.recommendation
+    payload = {
+        "kind": "confirm",
+        "recommendation": {
+            "turn_id": recommendation.turn_id,
+            "revision": recommendation.revision,
+        },
+    }
+    decision = interrupt(payload)
+    return {"confirm_decision": decision}
+
+
+def apply_confirm_decision(state: DiscoveryGraphState, sessions: dict[str, Session]) -> dict:
+    decision = state.get("confirm_decision")
+    submitted = decision.get("recommendation") if isinstance(decision, dict) else None
+    session_id = state["session_id"]
+    session = sessions.get(session_id, Session())
+    snapshot = session.snapshot
+    recommendation = snapshot.recommendation
+    matched = (
+        isinstance(submitted, dict)
+        and recommendation is not None
+        and submitted.get("turn_id") == recommendation.turn_id
+        and submitted.get("revision") == recommendation.revision
+    )
+    if snapshot.status != "awaiting_confirmation" or not matched:
+        raise ValueError("草稿已更新，請確認目前顯示的版本。")
+    completed = replace(snapshot, status="completed", recommendation=None)
+    event = SessionControlEvent(
+        "confirm",
+        "command",
+        reviewed_turn_id=recommendation.turn_id,
+        draft_revision=recommendation.revision,
+    )
+    sessions[session_id] = replace(session, snapshot=completed, last_control_event=event)
+    return {}
+
+
 def common_graph(
     sessions: dict[str, Session],
     validate: Callable[[DiscoveryGraphState], Preview] | None = None,
+    *,
+    interrupt_confirm: bool = False,
 ) -> StateGraph:
     def load_context(state: DiscoveryGraphState) -> DiscoveryGraphState:
         session = sessions.get(state["session_id"], Session())
@@ -176,7 +227,27 @@ def common_graph(
     builder.add_edge("pause", "commit_turn")
     builder.add_edge("fallback", "commit_turn")
     builder.add_edge("commit_turn", "render_response")
-    builder.add_edge("render_response", END)
+    if interrupt_confirm:
+        builder.add_node("confirm_gate", confirm_gate)
+        builder.add_node(
+            "apply_confirm_decision",
+            partial(apply_confirm_decision, sessions=sessions),
+        )
+
+        def after_render(state: DiscoveryGraphState) -> str:
+            outcome = state.get("committed_outcome")
+            snapshot = getattr(outcome, "snapshot", None)
+            if snapshot is not None and snapshot.status == "awaiting_confirmation":
+                return "confirm_gate"
+            return END
+
+        builder.add_conditional_edges(
+            "render_response", after_render, ["confirm_gate", END],
+        )
+        builder.add_edge("confirm_gate", "apply_confirm_decision")
+        builder.add_edge("apply_confirm_decision", END)
+    else:
+        builder.add_edge("render_response", END)
     return builder
 
 
@@ -279,6 +350,16 @@ def _review_graph_node(compiled):
     return run_review_graph
 
 
+def lookup_gate(state: DiscoveryGraphState) -> DiscoveryGraphState:
+    decision = interrupt({"kind": "lookup", "offer": state["turn_id"]})
+    if not isinstance(decision, dict):
+        decision = {}
+    return {
+        "public_lookup_approved": decision.get("decision") == "approve",
+        "public_lookup_status": None,
+    }
+
+
 def build_a(
     *,
     reply: Callable[[DiscoveryGraphState], Action],
@@ -346,7 +427,9 @@ def build_br(
     checkpointer=None,
 ) -> DiscoveryGraph:
     sessions: dict[str, Session] = {}
-    builder = common_graph(sessions, validate)
+    builder = common_graph(
+        sessions, validate, interrupt_confirm=checkpointer is not None,
+    )
     builder.add_node("extract_patch", partial(nodes.extract_patch, extract=extract))
     review_graph = build_review_graph(
         review=review, repair=repair, validate=validate, max_attempts=max_attempts,
@@ -360,15 +443,7 @@ def build_br(
         entry = "retrieve_knowledge"
         builder.add_node(entry, _retrieve_node(retrieve))
         builder.add_edge(entry, "extract_patch")
-    if lookup is None:
-        route_after_load(builder, entry)
-    else:
-        builder.add_conditional_edges(
-            "reset_turn",
-            lambda state: "lookup" if state.get("public_lookup_approved")
-            else "pause" if state.get("control_event") else "extract",
-            {"lookup": "lookup_public_information", "pause": "pause", "extract": entry},
-        )
+    route_after_load(builder, entry)
     route_on_error(builder, "extract_patch", "validate_patch")
     route_on_error(builder, "validate_patch", "run_review_graph")
     routes = {
@@ -384,16 +459,23 @@ def build_br(
             finding.public_lookup and not finding.user_actionable and not finding.recording_gap
             for finding in result.findings
         ):
-            return "offer_public_lookup"
+            return "lookup_gate"
         return routes[result.verdict]
 
     destinations = list(routes.values())
     if lookup is not None:
-        destinations.append("offer_public_lookup")
-        builder.add_node("offer_public_lookup", lambda _: {"public_lookup_status": "offered"})
+        destinations.append("lookup_gate")
+        builder.add_node("lookup_gate", lookup_gate)
+
+        def after_lookup_gate(state: DiscoveryGraphState) -> str:
+            if state.get("public_lookup_approved"):
+                return "lookup_public_information"
+            return routes[state["review"].verdict]
+
         builder.add_conditional_edges(
-            "offer_public_lookup", lambda state: routes[state["review"].verdict],
-            list(routes.values()),
+            "lookup_gate",
+            after_lookup_gate,
+            ["lookup_public_information", *routes.values()],
         )
         builder.add_node("lookup_public_information", partial(nodes.lookup_public_information, lookup=lookup))
         builder.add_conditional_edges(

@@ -68,7 +68,7 @@ class DiscoveryGraphState(TypedDict, total=False):
     response: str
 ```
 
-Current user message gets server identity before analysis; history plus this message form evidence context. Preview is built on a copy of committed base. No domain mutation until commit. A's conversation records never expose typed state. Internal findings and unchosen alternatives are traces, not evidence or facts. Per-turn invocation; optional LangGraph checkpointer holds **execution** state only; committed domain state lives in application persistence (`discovery_sessions`). No cross-turn message reducer. C/D-specific fields added only if activated.
+Current user message gets server identity before analysis; history plus this message form evidence context. Preview is built on a copy of committed base. No domain mutation until commit. A's conversation records never expose typed state. Internal findings and unchosen alternatives are traces, not evidence or facts. Per-turn invocation; optional LangGraph checkpointer holds **execution** state only; committed domain state lives in application persistence (`discovery_sessions`). Turn-local `interrupt` is allowed for lookup／confirm; a session is many runs; business tables remain authoritative. No cross-turn message reducer. Long-running session runs, streaming, and an HTTP server swap stay out of this batch. C/D-specific fields added only if activated.
 
 ### 2.2 Repository boundary
 
@@ -159,7 +159,7 @@ stateDiagram-v2
   Completed --> Exploring: explicit reopen / new substantive message
 ```
 
-A session may span many runs. Every turn is one run and terminates at END; CLI waits externally and invokes the same graph on the next user input. No fixed number of user turns. Experiment reply cap is separate from product policy. Explicit confirmation references latest committed review outcome (turn ID and resulting draft revision) and may not contain new requirements; ordinary message, even if revision unchanged, invalidates previous recommendation. A new message must be reviewed before a new completion. If a user explicitly confirms without new content, service records completion without calling a model; stale or absent recommendations cannot be confirmed. Allow draft export at any time, including paused, incomplete or failed review; never mark this as completion. User can request resume even after completion. These are session-control labels, not formal RD readiness, version submission or human approval workflow.
+A session may span many runs. One user message starts one run. Lookup and confirm may `interrupt` before END; `Command(resume=…)` continues that same run until END. A new message abandons any pending interrupt and starts a new run. CLI waits externally between completed runs and invokes the graph on the next user input. No fixed number of user turns. Experiment reply cap is separate from product policy. Explicit confirmation references latest committed review outcome (turn ID and resulting draft revision) and may not contain new requirements; ordinary message, even if revision unchanged, invalidates previous recommendation. A new message must be reviewed before a new completion. If a user explicitly confirms without new content, service records completion without calling a model; stale or absent recommendations cannot be confirmed. Allow draft export at any time, including paused, incomplete or failed review; never mark this as completion. User can request resume even after completion. These are session-control labels, not formal RD readiness, version submission or human approval workflow.
 
 ### 3A.3 Session Control Event interface
 
@@ -169,9 +169,9 @@ or review result cannot emit an application control event.
 
 | Kind | Source | Effect |
 |---|---|---|
-| `pause`, `stop` | `command` or `user_message` | Commit a paused turn, clear the active recommendation, and bypass discovery nodes |
+| `pause`, `stop` | `command` or `user_message` | Outside the graph: commit a paused turn, clear the active recommendation, and bypass discovery nodes |
 | `budget_stop` | `experiment` | End interaction without creating completion |
-| `confirm` | `command` | Outside the graph, validate the latest recommendation's reviewed turn ID and draft revision before completing |
+| `confirm` | `command` | Primary path is turn-local interrupt resume: `Command(resume=…)` continues the same turn run and validates the latest recommendation's reviewed turn ID and draft revision. If there is no checkpoint or pending interrupt, fall back to `DiscoveryGraph.confirm`. Pause／stop and the session-control `resume` row stay outside the graph |
 | `resume` | `command` | Outside the graph, clear the recommendation and return to exploring |
 | `export` | `command` | Reserved for a future command adapter. The current snapshot read is side-effect-free |
 
