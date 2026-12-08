@@ -13,6 +13,7 @@ from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from .asgi_security import SECURITY_HEADERS, pilot_session_cookie
 from .checkpointing import pending_interrupts
 from .domain import RequirementItem
 from .errors import UserInputError
@@ -25,9 +26,26 @@ from .runner import private_file, record, turn_fields
 from .transport import turn_deadline
 
 ASSETS = Path(__file__).resolve().parents[2] / "frontend"
+ASSET_ROUTES = {
+    "/": ("index.html", "text/html"),
+    "/app.js": ("app.js", "text/javascript"),
+    "/rd": ("rd.html", "text/html"),
+    "/rd.js": ("rd.js", "text/javascript"),
+    "/style.css": ("style.css", "text/css"),
+}
 MAX_BODY_BYTES = 24_000
 MAX_SESSIONS = 20
 SESSION_IDLE_SECONDS = 24 * 60 * 60
+POST_ROUTES = ("/api/session", "/api/action", "/api/rd")
+
+
+def pilot_cookie_token(header):
+    try:
+        cookie = SimpleCookie(header or "")
+    except CookieError:
+        return None
+    morsel = cookie.get("pilot_session")
+    return morsel.value if morsel else None
 
 
 def derived_lookup_offer(graph, session_id):
@@ -202,8 +220,10 @@ class PilotSession:
         return view
 
 
-class PilotServer(BoundedHTTPServer):
-    def __init__(self, address, *, model, trace_dir, origin, access_code, lookup=None, strategy="b"):
+class PilotRuntime:
+    """Session maps, model, and origin shared by the stdlib server and FastAPI."""
+
+    def __init__(self, *, model, trace_dir, origin, access_code, lookup=None, strategy="b"):
         if strategy not in ("b", "br"):
             raise ValueError("DISCOVERY_WEB_STRATEGY must be b or br")
         self.strategy = strategy
@@ -217,11 +237,6 @@ class PilotServer(BoundedHTTPServer):
         self.handoffs = {}
         self.rd_graph = build_rd_reply_graph(self.complete)
         self.sessions_lock = Lock()
-        super().__init__(address, PilotHandler)
-
-    def service_actions(self):
-        with self.sessions_lock:
-            self.reap_sessions()
 
     def reap_sessions(self):
         cutoff = monotonic() - SESSION_IDLE_SECONDS
@@ -271,10 +286,87 @@ class PilotServer(BoundedHTTPServer):
             record(trace, session_id, strategy, "start", surface="web")
             return session
 
-    def server_close(self):
-        super().server_close()
+    def load_session(self, token):
+        with self.sessions_lock:
+            session = self.sessions.get(token) if token else None
+            if session:
+                session.last_used = monotonic()
+            return session
+
+    def bind_handoff(self, session, expected_revision):
+        snapshot = session.graph.export_snapshot(session.id)
+        if session.handoff is None:
+            if not snapshot.items or expected_revision != snapshot.revision:
+                raise UserInputError("請先查看目前的草稿版本。")
+            handoff = Handoff.create(snapshot.revision, render_draft(snapshot), snapshot.items)
+            session.handoff = handoff
+            with self.sessions_lock:
+                self.handoffs[handoff.token] = session
+            record(session.trace, session.id, session.strategy, "handoff", submitted_revision=handoff.revision)
+        return session.view()
+
+    def perform_rd(self, data):
+        token = data.get("token")
+        with self.sessions_lock:
+            session = self.handoffs.get(token) if isinstance(token, str) else None
+            if session:
+                session.last_used = monotonic()
+        if session is None:
+            return 404, {"error": "RD 邀請不存在或已失效。"}
+        with session.lock:
+            handoff = session.handoff
+            action = data.get("action")
+            try:
+                if action == "rewrite":
+                    if handoff.reply is not None:
+                        raise UserInputError("這份草稿已有一筆 RD 回覆。")
+                    notes = review_text(data.get("notes"))
+                    with turn_deadline():
+                        result = self.rd_graph.invoke({"draft": handoff.draft, "notes": notes})
+                    return 200, {"draft_reply": result["reply"]}
+                if action == "submit":
+                    handoff.submit(data.get("notes"), data.get("reply"))
+                    record(session.trace, session.id, session.strategy, "rd_reply",
+                           submitted_revision=handoff.revision,
+                           notes=handoff.notes, reply=handoff.reply)
+                elif action != "view":
+                    raise UserInputError("無法辨識這個操作。")
+            except UserInputError as error:
+                return 400, {"error": str(error)}
+            except (ValueError, TypeError, KeyError, OSError):
+                message = "目前無法整理回覆。你仍可手動編輯並送出。" if action == "rewrite" else "資料格式有誤。"
+                return 400, {"error": message}
+            return 200, handoff.view()
+
+    def close_traces(self):
         for session in self.sessions.values():
             session.trace.close()
+
+
+class PilotServer(BoundedHTTPServer):
+    def __init__(self, address, *, model, trace_dir, origin, access_code, lookup=None, strategy="b"):
+        self.runtime = PilotRuntime(
+            model=model, trace_dir=trace_dir, origin=origin, access_code=access_code,
+            lookup=lookup, strategy=strategy,
+        )
+        super().__init__(address, PilotHandler)
+
+    def __getattr__(self, name):
+        runtime = self.__dict__.get("runtime")
+        if runtime is not None:
+            try:
+                return getattr(runtime, name)
+            except AttributeError:
+                pass
+        raise AttributeError(name)
+
+    def service_actions(self):
+        with self.sessions_lock:
+            self.reap_sessions()
+
+    def server_close(self):
+        super().server_close()
+        self.runtime.close_traces()
 
 
 class PilotHandler(BaseHTTPRequestHandler):
@@ -286,11 +378,8 @@ class PilotHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy",
-                         "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        for name, value in SECURITY_HEADERS.items():
+            self.send_header(name, value)
         for name, value in headers.items():
             self.send_header(name.replace("_", "-"), value)
         self.end_headers()
@@ -301,23 +390,11 @@ class PilotHandler(BaseHTTPRequestHandler):
                           "application/json; charset=utf-8", **headers)
 
     def session(self):
-        try:
-            cookie = SimpleCookie(self.headers.get("Cookie", ""))
-        except CookieError:
-            return None
-        token = cookie.get("pilot_session")
-        with self.server.sessions_lock:
-            session = self.server.sessions.get(token.value) if token else None
-            if session:
-                session.last_used = monotonic()
-            return session
+        return self.server.load_session(pilot_cookie_token(self.headers.get("Cookie")))
 
     def do_GET(self):
-        assets = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-                  "/rd": ("rd.html", "text/html"), "/rd.js": ("rd.js", "text/javascript"),
-                  "/style.css": ("style.css", "text/css")}
-        if self.path in assets:
-            filename, media_type = assets[self.path]
+        if self.path in ASSET_ROUTES:
+            filename, media_type = ASSET_ROUTES[self.path]
             self.send_content(200, (ASSETS / filename).read_bytes(), f"{media_type}; charset=utf-8")
             return
         if self.path != "/api/session":
@@ -335,7 +412,7 @@ class PilotHandler(BaseHTTPRequestHandler):
         if self.headers.get("Origin") != self.server.origin:
             self.send_json(403, {"error": "請使用測試系統提供的網址。"})
             return
-        if self.path not in ("/api/session", "/api/action", "/api/rd"):
+        if self.path not in POST_ROUTES:
             self.send_json(404, {"error": "找不到這個操作。"})
             return
         try:
@@ -363,10 +440,13 @@ class PilotHandler(BaseHTTPRequestHandler):
                         self.send_json(403, {"error": "測試代碼不正確。"})
                         return
                     session = self.server.start_session(data)
-                secure = "; Secure" if self.server.origin.startswith("https://") else ""
                 with session.lock:
-                    self.send_json(200, session.view(),
-                                   Set_Cookie=f"pilot_session={session.id}; Path=/; HttpOnly; SameSite=Strict{secure}")
+                    self.send_json(
+                        200, session.view(),
+                        Set_Cookie=pilot_session_cookie(
+                            session.id, secure=self.server.origin.startswith("https://"),
+                        ),
+                    )
                 return
             if session is None:
                 self.send_json(401, {"error": "測試場次已失效，請重新整理頁面。"})
@@ -383,53 +463,11 @@ class PilotHandler(BaseHTTPRequestHandler):
 
 
     def create_handoff(self, session, expected_revision):
-        snapshot = session.graph.export_snapshot(session.id)
-        if session.handoff is None:
-            if not snapshot.items or expected_revision != snapshot.revision:
-                raise UserInputError("請先查看目前的草稿版本。")
-            handoff = Handoff.create(snapshot.revision, render_draft(snapshot), snapshot.items)
-            session.handoff = handoff
-            with self.server.sessions_lock:
-                self.server.handoffs[handoff.token] = session
-            record(session.trace, session.id, session.strategy, "handoff", submitted_revision=handoff.revision)
-        self.send_json(200, session.view())
+        self.send_json(200, self.server.bind_handoff(session, expected_revision))
 
     def handle_rd(self, data):
-        token = data.get("token")
-        with self.server.sessions_lock:
-            session = self.server.handoffs.get(token) if isinstance(token, str) else None
-            if session:
-                session.last_used = monotonic()
-        if session is None:
-            self.send_json(404, {"error": "RD 邀請不存在或已失效。"})
-            return
-        with session.lock:
-            handoff = session.handoff
-            action = data.get("action")
-            try:
-                if action == "rewrite":
-                    if handoff.reply is not None:
-                        raise UserInputError("這份草稿已有一筆 RD 回覆。")
-                    notes = review_text(data.get("notes"))
-                    with turn_deadline():
-                        result = self.server.rd_graph.invoke({"draft": handoff.draft, "notes": notes})
-                    self.send_json(200, {"draft_reply": result["reply"]})
-                    return
-                if action == "submit":
-                    handoff.submit(data.get("notes"), data.get("reply"))
-                    record(session.trace, session.id, session.strategy, "rd_reply",
-                           submitted_revision=handoff.revision,
-                           notes=handoff.notes, reply=handoff.reply)
-                elif action != "view":
-                    raise UserInputError("無法辨識這個操作。")
-            except UserInputError as error:
-                self.send_json(400, {"error": str(error)})
-                return
-            except (ValueError, TypeError, KeyError, OSError):
-                message = "目前無法整理回覆。你仍可手動編輯並送出。" if action == "rewrite" else "資料格式有誤。"
-                self.send_json(400, {"error": message})
-                return
-            self.send_json(200, handoff.view())
+        status, payload = self.server.perform_rd(data)
+        self.send_json(status, payload)
 
 
 def main():
