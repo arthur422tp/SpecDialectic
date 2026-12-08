@@ -38,7 +38,14 @@ from .rd_review import Handoff, build_rd_reply_graph, review_text
 from .settings_crypto import decrypt_model_settings, encrypt_model_settings
 from .state import Session
 from .transport import turn_deadline
-from .web import ASSETS, MAX_BODY_BYTES, BoundedHTTPServer, PilotHandler, PilotSession
+from .web import (
+    ASSETS,
+    MAX_BODY_BYTES,
+    BoundedHTTPServer,
+    PilotHandler,
+    PilotSession,
+    derived_lookup_offer,
+)
 from .wiki import daily_wiki, okf_bundle, session_wiki
 
 SESSION = TypeAdapter(Session)
@@ -583,7 +590,9 @@ class PlatformHandler(HealthHandler):
                     restored.snapshot.revision,
                 )
             graph.restore_session(pilot.id, restored)
-            pilot.lookup_offer = row["lookup_offer"] if strategy == "br" else None
+            pilot.lookup_offer = (
+                derived_lookup_offer(graph, pilot.id) if strategy == "br" else None
+            )
             if handoff:
                 pilot.handoff = self.materialize_handoff(handoff)
             if action == "handoff" and not handoff:
@@ -609,9 +618,9 @@ class PlatformHandler(HealthHandler):
                                      render_draft(replace(after, items=changed)))
                 expected = row["state_version"]
                 updated = db.execute(
-                    "UPDATE discovery_sessions SET state = %s, state_version = %s, lookup_offer = %s, updated_at = now() WHERE id = %s AND state_version = %s",
+                    "UPDATE discovery_sessions SET state = %s, state_version = %s, updated_at = now() WHERE id = %s AND state_version = %s",
                     (Jsonb(SESSION.dump_python(graph.export_session(pilot.id), mode="json")),
-                     expected + 1, pilot.lookup_offer, session_id, expected),
+                     expected + 1, session_id, expected),
                 )
                 if getattr(updated, "rowcount", None) == 0:
                     db.rollback()
