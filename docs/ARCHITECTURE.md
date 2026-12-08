@@ -68,7 +68,7 @@ class DiscoveryGraphState(TypedDict, total=False):
     response: str
 ```
 
-Current user message gets server identity before analysis; history plus this message form evidence context. Preview is built on a copy of committed base. No domain mutation until commit. A's conversation records never expose typed state. Internal findings and unchosen alternatives are traces, not evidence or facts. Per-turn invocation; optional LangGraph checkpointer holds **execution** state only; committed domain state lives in application persistence (`discovery_sessions`). No cross-turn message reducer. C/D-specific fields added only if activated.
+Current user message gets server identity before analysis; history plus this message form evidence context. Preview is built on a copy of committed base. No domain mutation until commit. A's conversation records never expose typed state. Internal findings and unchosen alternatives are traces, not evidence or facts. Per-turn invocation; optional LangGraph checkpointer holds **execution** state only; committed domain state lives in application persistence (`discovery_sessions`). Turn-local `interrupt` is allowed for lookup／confirm; a session is many runs; business tables remain authoritative. No cross-turn message reducer. Long-running session runs, streaming, and an HTTP server swap stay out of this batch. C/D-specific fields added only if activated.
 
 ### 2.2 Repository boundary
 
