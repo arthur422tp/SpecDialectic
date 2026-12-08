@@ -1,6 +1,8 @@
+import io
+import json
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
@@ -10,6 +12,7 @@ from typing_extensions import TypedDict
 from discovery.checkpointing import abandon_pending_thread, pending_interrupts
 from discovery.llm import build_model_br, build_web_graph
 from discovery.state import ModelAttempt
+from discovery.web import PilotSession
 
 
 class _S(TypedDict, total=False):
@@ -57,6 +60,84 @@ class InterruptHelperTests(unittest.TestCase):
             self.assertEqual(saver.serde.loads_typed((kind, payload)), attempt)
         allowed = saver.serde._allowed_msgpack_modules
         self.assertIn(("discovery.state", "ModelAttempt"), allowed)
+
+
+def _lookup_review(context):
+    return json.dumps({
+        "verdict": "continue",
+        "rationale": "Need docs.",
+        "findings": [
+            {
+                "description": "The requester can name the audience.",
+                "owner": "pm",
+                "user_actionable": True,
+                "decision_impact": "Who the first release is for.",
+                "evidence_ids": [context["current_message"]["id"]],
+                "item_ids": [],
+                "suggested_mode": "clarify",
+                "public_lookup": False,
+            },
+            {
+                "description": "Public docs may change options.",
+                "owner": "rd",
+                "user_actionable": False,
+                "decision_impact": "Provider options.",
+                "evidence_ids": [context["current_message"]["id"]],
+                "item_ids": [],
+                "suggested_mode": None,
+                "public_lookup": True,
+            },
+        ],
+    })
+
+
+class LookupGateTests(unittest.TestCase):
+    def test_message_interrupts_before_lookup_and_approve_runs_provider(self):
+        planner_contexts = []
+
+        def model(prompt, raw):
+            context = json.loads(raw)
+            if "Independently evaluate" in prompt:
+                return _lookup_review(context)
+            if "Follow the review" in prompt:
+                planner_contexts.append(context)
+                return '{"mode":"clarify","reply":"After lookup. Q?","question":"Q?","target":null}'
+            return '{"operations":[]}'
+
+        lookup = Mock(return_value=())
+        graph = build_model_br(model, lookup=lookup)
+        session = PilotSession(graph, io.StringIO())
+        view = session.apply({"action": "message", "text": "Need public coverage?"})
+        self.assertIsNotNone(view["lookup_offer"])
+        lookup.assert_not_called()
+        self.assertEqual(planner_contexts, [])
+        session.apply({"action": "lookup", "lookup_offer": view["lookup_offer"]})
+        lookup.assert_called_once_with()
+        self.assertTrue(planner_contexts)
+
+    def test_skip_lookup_resumes_planner_without_provider(self):
+        planner_contexts = []
+
+        def model(prompt, raw):
+            context = json.loads(raw)
+            if "Independently evaluate" in prompt:
+                return _lookup_review(context)
+            if "Follow the review" in prompt:
+                planner_contexts.append(context)
+                return '{"mode":"clarify","reply":"Skipped lookup. Q?","question":"Q?","target":null}'
+            return '{"operations":[]}'
+
+        lookup = Mock()
+        graph = build_model_br(model, lookup=lookup)
+        session = PilotSession(graph, io.StringIO())
+        view = session.apply({"action": "message", "text": "Need public coverage?"})
+        self.assertEqual(planner_contexts, [])
+        offer = view["lookup_offer"]
+        self.assertIsNotNone(offer)
+        session.apply({"action": "skip_lookup", "lookup_offer": offer})
+        lookup.assert_not_called()
+        self.assertTrue(planner_contexts)
+        self.assertIsNone(session.view()["lookup_offer"])
 
 
 if __name__ == "__main__":

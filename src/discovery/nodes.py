@@ -176,17 +176,14 @@ def review_discovery(
 def lookup_public_information(
     state: DiscoveryGraphState, lookup: Callable[[], tuple[PublicSource, ...]],
 ) -> DiscoveryGraphState:
-    previous = state["previous_outcome"]
-    continuation: DiscoveryGraphState = {
-        "review": previous.review,
-        "preview": Preview(state["base"].items),
-    }
     try:
         sources = lookup()
     except (OSError, ValueError, TypeError, HTTPException, KeyError, AttributeError):
-        return {**continuation, "public_lookup_status": "unavailable"}
-    return {**continuation, "public_sources": sources,
-            "public_lookup_status": "results" if sources else "empty"}
+        return {"public_lookup_status": "unavailable"}
+    return {
+        "public_sources": sources,
+        "public_lookup_status": "results" if sources else "empty",
+    }
 
 
 def repair_recording_gaps(
@@ -335,7 +332,10 @@ def commit_turn(
     user_message = state["user_message"]
     turn_id = state["turn_id"]
     event = state.get("control_event")
-    changed = preview.items != base.items
+    # Checkpoint resume reloads tuples as lists. Compare and store tuples.
+    base_items = tuple(base.items)
+    preview_items = tuple(preview.items)
+    changed = preview_items != base_items
     revision = base.revision + int(changed)
 
     reply = action.reply
@@ -360,7 +360,7 @@ def commit_turn(
 
     if changed:
         lines = []
-        for item in preview.items:
+        for item in preview_items:
             if isinstance(item, RequirementItem):
                 lines.append(f"- {item.content}")
                 if note := verification_note(item):
@@ -370,7 +370,7 @@ def commit_turn(
         items = "\n".join(lines) or "- (empty)"
         reply += f"\n\nSaved draft (revision {revision}):\n{items}"
 
-    messages = base.messages + ((user_message,) if user_message else ())
+    messages = tuple(base.messages) + ((user_message,) if user_message else ())
     assistant_message = Message(
         f"{turn_id}:assistant",
         "assistant",
@@ -378,11 +378,11 @@ def commit_turn(
         turn_id,
         len(messages) + 1,
         is_control=event is not None,
-        public_sources=state.get("public_sources") or (),
+        public_sources=tuple(state.get("public_sources") or ()),
     )
     messages += (assistant_message,)
-    questions = base.questions
-    question_events = base.question_events
+    questions = tuple(base.questions)
+    question_events = tuple(base.question_events)
     target_id = None
     action_warning = state.get("action_warning")
     target = action.target
@@ -416,7 +416,7 @@ def commit_turn(
         )
 
     snapshot = Snapshot(
-        preview.items,
+        preview_items,
         revision,
         messages,
         questions,
@@ -428,10 +428,10 @@ def commit_turn(
         snapshot,
         reply,
         review,
-        preview.rejected_operations,
+        tuple(preview.rejected_operations),
         state.get("error"),
         event,
-        preview.applied_operations,
+        tuple(preview.applied_operations),
         action_warning,
         tuple(state.get("model_attempts", ())),
         replace(action, target=TargetRef("item", target_id) if target_id else None),

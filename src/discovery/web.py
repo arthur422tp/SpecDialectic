@@ -13,6 +13,7 @@ from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from .checkpointing import pending_interrupts
 from .domain import RequirementItem
 from .errors import UserInputError
 from .export import render_draft
@@ -27,6 +28,14 @@ ASSETS = Path(__file__).resolve().parents[2] / "frontend"
 MAX_BODY_BYTES = 24_000
 MAX_SESSIONS = 20
 SESSION_IDLE_SECONDS = 24 * 60 * 60
+
+
+def derived_lookup_offer(graph, session_id):
+    for item in pending_interrupts(graph.graph, session_id):
+        value = item.value
+        if isinstance(value, dict) and value.get("kind") == "lookup":
+            return value.get("offer")
+    return None
 
 
 class BoundedHTTPServer(ThreadingHTTPServer):
@@ -128,21 +137,21 @@ class PilotSession:
                 raise UserInputError("請先繼續探索。")
             with turn_deadline():
                 outcome = turn(self.id, text.strip())
-            fields = turn_fields(before, outcome)
-            self.lookup_offer = (
-                outcome.snapshot.messages[-1].turn_id if outcome.public_lookup_status == "offered"
-                and outcome.snapshot.status in ("exploring", "awaiting_confirmation") else None
-            )
+            if len(outcome.snapshot.messages) > len(before.messages):
+                fields = turn_fields(before, outcome)
+            self.lookup_offer = derived_lookup_offer(self.graph, self.id)
         elif action in ("lookup", "skip_lookup"):
             offer = data.get("lookup_offer")
             if self.lookup_offer is None or offer != self.lookup_offer:
                 raise UserInputError("這次搜尋邀請已失效。")
+            decision = "approve" if action == "lookup" else "skip"
+            with turn_deadline():
+                outcome = self.graph.resume_interrupt(
+                    self.id, {"decision": decision, "offer": offer},
+                )
+            fields = turn_fields(before, outcome)
             fields["lookup_offer"] = offer
-            if action == "lookup":
-                with turn_deadline():
-                    outcome = turn(self.id, lookup_turn_id=offer)
-                fields.update(turn_fields(before, outcome))
-            self.lookup_offer = None
+            self.lookup_offer = derived_lookup_offer(self.graph, self.id)
         elif action == "review_decision":
             if self.handoff is None:
                 raise UserInputError("目前沒有送審草稿。")

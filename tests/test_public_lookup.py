@@ -47,7 +47,10 @@ class PublicLookupTests(unittest.TestCase):
         self.assertEqual(outcome.snapshot.messages[-1].public_sources, (source,))
         self.assertEqual(outcome.snapshot.items, ())
         self.assertEqual(outcome.public_lookup_status, "results")
-        self.assertEqual(len(outcome.model_attempts), 1)
+        self.assertEqual(
+            [attempt.stage for attempt in outcome.model_attempts],
+            ["extract", "review", "plan"],
+        )
 
     def test_missing_or_failed_lookup_keeps_the_normal_reply_path(self):
         lookup = Mock(side_effect=OSError)
@@ -66,8 +69,10 @@ class PublicLookupTests(unittest.TestCase):
 
     def test_declining_an_offer_never_contacts_the_search_provider(self):
         lookup = Mock()
-        outcome, _ = self.run_turn(lookup, approve=False)
-        self.assertEqual(outcome.public_lookup_status, "offered")
+        outcome, context = self.run_turn(lookup, approve=False)
+        self.assertNotEqual(outcome.public_lookup_status, "offered")
+        self.assertIn("verify account access", outcome.response)
+        self.assertNotIn("public_sources", context)
         lookup.assert_not_called()
 
 
