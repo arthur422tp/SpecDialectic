@@ -169,7 +169,7 @@ or review result cannot emit an application control event.
 
 | Kind | Source | Effect |
 |---|---|---|
-| `pause`, `stop` | `command` or `user_message` | Commit a paused turn, clear the active recommendation, and bypass discovery nodes |
+| `pause`, `stop` | `command` or `user_message` | Outside the graph: commit a paused turn, clear the active recommendation, and bypass discovery nodes |
 | `budget_stop` | `experiment` | End interaction without creating completion |
 | `confirm` | `command` | Primary path is turn-local interrupt resume: `Command(resume=…)` continues the same turn run and validates the latest recommendation's reviewed turn ID and draft revision. If there is no checkpoint or pending interrupt, fall back to `DiscoveryGraph.confirm`. Pause／stop and the session-control `resume` row stay outside the graph |
 | `resume` | `command` | Outside the graph, clear the recommendation and return to exploring |
