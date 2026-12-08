@@ -120,6 +120,22 @@ def platform_checkpoint_saver():
         close_postgres_saver(saver)
 
 
+def pending_interrupts(graph, thread_id: str):
+    state = graph.get_state({"configurable": {"thread_id": str(thread_id)}})
+    values = []
+    for task in state.tasks or ():
+        values.extend(task.interrupts or ())
+    return tuple(values)
+
+
+def abandon_pending_thread(checkpointer, thread_id: str) -> None:
+    if checkpointer is None:
+        return
+    delete = getattr(checkpointer, "delete_thread", None)
+    if delete is not None:
+        delete(str(thread_id))
+
+
 def discard_stale_thread(saver, thread_id, db_revision):
     config = {"configurable": {"thread_id": str(thread_id)}}
     try:
