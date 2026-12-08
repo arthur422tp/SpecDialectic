@@ -10,6 +10,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from . import nodes
+from .checkpointing import abandon_pending_thread, pending_interrupts
 from .control import ControlIntent, SessionControlEvent, recognize_control
 from .public_lookup import PublicSource
 from .state import (
@@ -90,6 +91,12 @@ class DiscoveryGraph:
             "model_attempts": [],
             "public_lookup_approved": False,
         }
+        if (
+            command == "message"
+            and self._checkpointer is not None
+            and pending_interrupts(self.graph, session_id)
+        ):
+            abandon_pending_thread(self._checkpointer, session_id)
         state = self.graph.invoke(payload, self._invoke_config(session_id, configurable))
         return self._outcome_from_invoke(session_id, state)
 

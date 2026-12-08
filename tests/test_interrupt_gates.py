@@ -192,5 +192,45 @@ class ConfirmGateTests(unittest.TestCase):
         self.assertEqual(done["status"], "completed")
 
 
+class AbandonPendingTests(unittest.TestCase):
+    def test_new_message_abandons_lookup_offer(self):
+        calls = {"n": 0}
+
+        def model(prompt, raw):
+            context = json.loads(raw)
+            if "Independently evaluate" in prompt:
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    return _lookup_review(context)
+                return json.dumps({
+                    "verdict": "continue",
+                    "rationale": "No lookup.",
+                    "findings": [{
+                        "description": "Audience is clear.",
+                        "owner": "pm",
+                        "user_actionable": True,
+                        "decision_impact": "Who.",
+                        "evidence_ids": [context["current_message"]["id"]],
+                        "item_ids": [],
+                        "suggested_mode": "clarify",
+                        "public_lookup": False,
+                    }],
+                })
+            if "Follow the review" in prompt:
+                return '{"mode":"ask","reply":"Next.","question":"Q?","target":null}'
+            return '{"operations":[]}'
+
+        graph = build_model_br(model, lookup=Mock(return_value=()))
+        session = PilotSession(graph, io.StringIO())
+        offer = session.apply({"action": "message", "text": "first"})["lookup_offer"]
+        self.assertIsNotNone(offer)
+        self.assertTrue(pending_interrupts(graph.graph, session.id))
+        session.apply({"action": "message", "text": "changed my mind"})
+        self.assertEqual(pending_interrupts(graph.graph, session.id), ())
+        self.assertIsNone(session.lookup_offer)
+        with self.assertRaisesRegex(ValueError, "邀請已失效"):
+            session.apply({"action": "lookup", "lookup_offer": offer})
+
+
 if __name__ == "__main__":
     unittest.main()
