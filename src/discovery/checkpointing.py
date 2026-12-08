@@ -4,6 +4,7 @@ import logging
 import os
 from contextlib import contextmanager
 
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from psycopg.conninfo import make_conninfo
@@ -67,6 +68,10 @@ CHECKPOINT_ALLOWLIST = (
 
 def checkpoint_serde():
     return JsonPlusSerializer(allowed_msgpack_modules=CHECKPOINT_ALLOWLIST)
+
+
+def default_checkpointer():
+    return InMemorySaver(serde=checkpoint_serde())
 
 
 def postgres_dsn(environ=None):
