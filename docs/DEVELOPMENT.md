@@ -200,7 +200,21 @@ The browser HTML, CSS and JavaScript live in the root `frontend/` directory.
 
 ```sh
 uv run --locked --env-file .env python -m discovery.web
+uv run uvicorn discovery.web_asgi:app
 ```
+
+`python -m discovery.web` (module `main`) still starts the Pilot process. The ASGI entry is `discovery.web_asgi:app`.
+
+Streamable actions (`message`, `lookup`, `skip_lookup`, resume `confirm`, and platform explore equivalents) respond with `text/event-stream`. Other actions stay JSON.
+
+| event | data | meaning |
+| --- | --- | --- |
+| `progress` | `{"stage": "<name>"}` | provisional stage |
+| `token` | `{"text": "<delta>"}` | provisional plan-reply text |
+| `done` | view-shaped JSON | authoritative UI state |
+| `error` | `{"error": "<message>"}` | displayed error; stream ends |
+
+Client disconnect cancels the in-flight run. `turn_deadline` (`DISCOVERY_TURN_TIMEOUT_SECONDS`, default 60) also cancels the turn and ends the stream with `error`. Only `done` (or a non-stream JSON response) is committed UI state.
 
 Open [the local pilot](http://127.0.0.1:8765). Choose Quick discovery or Independent review before starting a conversation. Set the model in the local browser if it was not configured in the environment. Each browser can
 start a discussion, view the committed draft, pause or resume, and download Markdown. A refresh in the same browser restores the
