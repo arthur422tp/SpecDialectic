@@ -1,4 +1,4 @@
-"""Compile B and B+R per-turn graphs (one run per turn; optional checkpointer; turn-local interrupt gates)."""
+"""Compile B and B+R per-turn graphs (one run per turn; optional checkpointer; turn-local interrupt gates; confirm falls back to DiscoveryGraph.confirm if no checkpoint)."""
 
 from collections.abc import Callable
 from dataclasses import replace

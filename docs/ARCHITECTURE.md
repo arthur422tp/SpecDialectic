@@ -159,7 +159,7 @@ stateDiagram-v2
   Completed --> Exploring: explicit reopen / new substantive message
 ```
 
-A session may span many runs. Every turn is one run and terminates at END; CLI waits externally and invokes the same graph on the next user input. No fixed number of user turns. Experiment reply cap is separate from product policy. Explicit confirmation references latest committed review outcome (turn ID and resulting draft revision) and may not contain new requirements; ordinary message, even if revision unchanged, invalidates previous recommendation. A new message must be reviewed before a new completion. If a user explicitly confirms without new content, service records completion without calling a model; stale or absent recommendations cannot be confirmed. Allow draft export at any time, including paused, incomplete or failed review; never mark this as completion. User can request resume even after completion. These are session-control labels, not formal RD readiness, version submission or human approval workflow.
+A session may span many runs. One user message starts one run. Lookup and confirm may `interrupt` before END; `Command(resume=…)` continues that same run until END. A new message abandons any pending interrupt and starts a new run. CLI waits externally between completed runs and invokes the graph on the next user input. No fixed number of user turns. Experiment reply cap is separate from product policy. Explicit confirmation references latest committed review outcome (turn ID and resulting draft revision) and may not contain new requirements; ordinary message, even if revision unchanged, invalidates previous recommendation. A new message must be reviewed before a new completion. If a user explicitly confirms without new content, service records completion without calling a model; stale or absent recommendations cannot be confirmed. Allow draft export at any time, including paused, incomplete or failed review; never mark this as completion. User can request resume even after completion. These are session-control labels, not formal RD readiness, version submission or human approval workflow.
 
 ### 3A.3 Session Control Event interface
 
@@ -171,7 +171,7 @@ or review result cannot emit an application control event.
 |---|---|---|
 | `pause`, `stop` | `command` or `user_message` | Commit a paused turn, clear the active recommendation, and bypass discovery nodes |
 | `budget_stop` | `experiment` | End interaction without creating completion |
-| `confirm` | `command` | Outside the graph, validate the latest recommendation's reviewed turn ID and draft revision before completing |
+| `confirm` | `command` | Primary path is turn-local interrupt resume: `Command(resume=…)` continues the same turn run and validates the latest recommendation's reviewed turn ID and draft revision. If there is no checkpoint or pending interrupt, fall back to `DiscoveryGraph.confirm`. Pause／stop and the session-control `resume` row stay outside the graph |
 | `resume` | `command` | Outside the graph, clear the recommendation and return to exploring |
 | `export` | `command` | Reserved for a future command adapter. The current snapshot read is side-effect-free |
 
