@@ -157,9 +157,50 @@ class DiscoveryGraph:
         return snapshot
 
 
+def confirm_gate(state: DiscoveryGraphState) -> DiscoveryGraphState:
+    recommendation = state["committed_outcome"].snapshot.recommendation
+    payload = {
+        "kind": "confirm",
+        "recommendation": {
+            "turn_id": recommendation.turn_id,
+            "revision": recommendation.revision,
+        },
+    }
+    decision = interrupt(payload)
+    return {"confirm_decision": decision}
+
+
+def apply_confirm_decision(state: DiscoveryGraphState, sessions: dict[str, Session]) -> dict:
+    decision = state.get("confirm_decision")
+    submitted = decision.get("recommendation") if isinstance(decision, dict) else None
+    session_id = state["session_id"]
+    session = sessions.get(session_id, Session())
+    snapshot = session.snapshot
+    recommendation = snapshot.recommendation
+    matched = (
+        isinstance(submitted, dict)
+        and recommendation is not None
+        and submitted.get("turn_id") == recommendation.turn_id
+        and submitted.get("revision") == recommendation.revision
+    )
+    if snapshot.status != "awaiting_confirmation" or not matched:
+        raise ValueError("草稿已更新，請確認目前顯示的版本。")
+    completed = replace(snapshot, status="completed", recommendation=None)
+    event = SessionControlEvent(
+        "confirm",
+        "command",
+        reviewed_turn_id=recommendation.turn_id,
+        draft_revision=recommendation.revision,
+    )
+    sessions[session_id] = replace(session, snapshot=completed, last_control_event=event)
+    return {}
+
+
 def common_graph(
     sessions: dict[str, Session],
     validate: Callable[[DiscoveryGraphState], Preview] | None = None,
+    *,
+    interrupt_confirm: bool = False,
 ) -> StateGraph:
     def load_context(state: DiscoveryGraphState) -> DiscoveryGraphState:
         session = sessions.get(state["session_id"], Session())
@@ -179,7 +220,27 @@ def common_graph(
     builder.add_edge("pause", "commit_turn")
     builder.add_edge("fallback", "commit_turn")
     builder.add_edge("commit_turn", "render_response")
-    builder.add_edge("render_response", END)
+    if interrupt_confirm:
+        builder.add_node("confirm_gate", confirm_gate)
+        builder.add_node(
+            "apply_confirm_decision",
+            partial(apply_confirm_decision, sessions=sessions),
+        )
+
+        def after_render(state: DiscoveryGraphState) -> str:
+            outcome = state.get("committed_outcome")
+            snapshot = getattr(outcome, "snapshot", None)
+            if snapshot is not None and snapshot.status == "awaiting_confirmation":
+                return "confirm_gate"
+            return END
+
+        builder.add_conditional_edges(
+            "render_response", after_render, ["confirm_gate", END],
+        )
+        builder.add_edge("confirm_gate", "apply_confirm_decision")
+        builder.add_edge("apply_confirm_decision", END)
+    else:
+        builder.add_edge("render_response", END)
     return builder
 
 
@@ -359,7 +420,9 @@ def build_br(
     checkpointer=None,
 ) -> DiscoveryGraph:
     sessions: dict[str, Session] = {}
-    builder = common_graph(sessions, validate)
+    builder = common_graph(
+        sessions, validate, interrupt_confirm=checkpointer is not None,
+    )
     builder.add_node("extract_patch", partial(nodes.extract_patch, extract=extract))
     review_graph = build_review_graph(
         review=review, repair=repair, validate=validate, max_attempts=max_attempts,

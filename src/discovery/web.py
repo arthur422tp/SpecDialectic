@@ -38,6 +38,16 @@ def derived_lookup_offer(graph, session_id):
     return None
 
 
+def _pending_interrupt_kind(graph, session_id, kind):
+    if getattr(graph, "_checkpointer", None) is None:
+        return False
+    for item in pending_interrupts(graph.graph, session_id):
+        value = item.value
+        if isinstance(value, dict) and value.get("kind") == kind:
+            return True
+    return False
+
+
 class BoundedHTTPServer(ThreadingHTTPServer):
     daemon_threads = False
 
@@ -172,7 +182,16 @@ class PilotSession:
             recommendation = before.recommendation
             if recommendation is None or data.get("recommendation") != asdict(recommendation):
                 raise UserInputError("草稿已更新，請確認目前顯示的版本。")
-            self.graph.confirm(self.id, recommendation)
+            if _pending_interrupt_kind(self.graph, self.id, "confirm"):
+                with turn_deadline():
+                    self.graph.resume_interrupt(self.id, {
+                        "recommendation": {
+                            "turn_id": recommendation.turn_id,
+                            "revision": recommendation.revision,
+                        },
+                    })
+            else:
+                self.graph.confirm(self.id, recommendation)
             self.lookup_offer = None
             fields["reviewed_turn_id"] = recommendation.turn_id
         else:

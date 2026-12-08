@@ -140,5 +140,57 @@ class LookupGateTests(unittest.TestCase):
         self.assertIsNone(session.view()["lookup_offer"])
 
 
+class ConfirmGateTests(unittest.TestCase):
+    def test_confirm_resume_completes_and_second_resume_rejected(self):
+        def model(prompt, raw):
+            if "Independently evaluate" in prompt:
+                return json.dumps({
+                    "verdict": "converged",
+                    "rationale": "Done.",
+                    "findings": [],
+                })
+            if "Follow the review" in prompt:
+                return '{"mode":"summarize","reply":"Ready."}'
+            return '{"operations":[]}'
+
+        graph = build_model_br(model, lookup=None)
+        session = PilotSession(graph, io.StringIO())
+        view = session.apply({"action": "message", "text": "We agree on daily counts."})
+        self.assertEqual(view["status"], "awaiting_confirmation")
+        self.assertIsNotNone(view["recommendation"])
+        pending = pending_interrupts(graph.graph, session.id)
+        self.assertEqual(pending[0].value["kind"], "confirm")
+        done = session.apply({
+            "action": "confirm",
+            "recommendation": view["recommendation"],
+        })
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(pending_interrupts(graph.graph, session.id), ())
+        with self.assertRaisesRegex(ValueError, "失效|更新|拒絕|無法"):
+            session.apply({
+                "action": "confirm",
+                "recommendation": view["recommendation"],
+            })
+
+    def test_confirm_fallback_without_pending_interrupt(self):
+        def model(prompt, raw):
+            if "Independently evaluate" in prompt:
+                return json.dumps({"verdict": "converged", "rationale": "Done.", "findings": []})
+            if "Follow the review" in prompt:
+                return '{"mode":"summarize","reply":"Ready."}'
+            return '{"operations":[]}'
+
+        graph = build_model_br(model, lookup=None)
+        session = PilotSession(graph, io.StringIO())
+        view = session.apply({"action": "message", "text": "We agree on daily counts."})
+        abandon_pending_thread(graph._checkpointer, session.id)
+        self.assertEqual(pending_interrupts(graph.graph, session.id), ())
+        done = session.apply({
+            "action": "confirm",
+            "recommendation": view["recommendation"],
+        })
+        self.assertEqual(done["status"], "completed")
+
+
 if __name__ == "__main__":
     unittest.main()
