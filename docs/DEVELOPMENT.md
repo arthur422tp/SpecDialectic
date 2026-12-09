@@ -451,9 +451,10 @@ process runs at most two password checks, 16 public HTTP requests, and eight
 exploration or RD rewrite requests at a time. A concurrent write to a busy
 session receives HTTP 409.
 
-The container checks app and database readiness at
-`http://127.0.0.1:8767/healthz` inside the container on a separate listener.
-Use `PLATFORM_HEALTH_PORT` to override its port. Keep it unpublished.
+The image health check requests `http://127.0.0.1:$PLATFORM_PORT/healthz`
+(default 8766) on the platform app, which also checks the database.
+`discovery.platform_web` still binds an extra listener on `PLATFORM_HEALTH_PORT`
+(default 8767) until the process entry switches to FastAPI. Keep 8767 unpublished.
 The public listener's `/healthz` can return HTTP 503 when its workers are
 occupied. The proxy's header and body read deadlines limit how long slow
 clients occupy public capacity.
