@@ -1,6 +1,7 @@
 """Single-turn nodes with injected proposal, validation, review and planning."""
 
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import replace
 from http.client import HTTPException
 from typing import get_args
@@ -36,6 +37,31 @@ def emit_stage(stage: str) -> None:
         from langgraph.config import get_stream_writer
 
         get_stream_writer()({"stage": stage})
+    except Exception:
+        return
+
+
+_plan_delta: ContextVar[Callable[[str], None] | None] = ContextVar("plan_reply_delta", default=None)
+
+
+def emit_reply_delta(text: str) -> None:
+    """Forward one natural-language reply fragment while ``plan_and_reply`` runs.
+
+    No-op for empty text, and no-op outside that node, so extract/review JSON
+    cannot become token events.
+    """
+    if not isinstance(text, str) or text == "":
+        return
+    hook = _plan_delta.get()
+    if hook is not None:
+        hook(text)
+
+
+def _write_reply_delta(text: str) -> None:
+    try:
+        from langgraph.config import get_stream_writer
+
+        get_stream_writer()({"text": text})
     except Exception:
         return
 
@@ -265,16 +291,20 @@ def plan_and_reply(
     state: DiscoveryGraphState, plan: Callable[[DiscoveryGraphState], Action]
 ) -> DiscoveryGraphState:
     emit_stage("plan")
+    token = _plan_delta.set(_write_reply_delta)
     try:
-        action = plan(state)
-        check_reviewed_action(action, state["review"], state["preview"])
-    except EXPECTED_FAILURES as error:
-        return {
-            **inconclusive(f"plan: {type(error).__name__}", state["review"]),
-            **model_failure("plan", error),
-            **_published_attempts(plan),
-        }
-    return {"action": action, **_published_attempts(plan)}
+        try:
+            action = plan(state)
+            check_reviewed_action(action, state["review"], state["preview"])
+        except EXPECTED_FAILURES as error:
+            return {
+                **inconclusive(f"plan: {type(error).__name__}", state["review"]),
+                **model_failure("plan", error),
+                **_published_attempts(plan),
+            }
+        return {"action": action, **_published_attempts(plan)}
+    finally:
+        _plan_delta.reset(token)
 
 
 def inconclusive(error: str, review: Review | None = None) -> DiscoveryGraphState:

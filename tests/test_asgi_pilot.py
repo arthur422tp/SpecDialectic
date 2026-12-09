@@ -162,6 +162,61 @@ class PilotAsgiTests(unittest.TestCase):
         self.assertEqual(done[0], "done")
         self.assertIsNotNone(done[1]["lookup_offer"])
 
+    def test_plan_reply_sse_includes_token_deltas(self):
+        from discovery.nodes import emit_reply_delta
+
+        class Model:
+            def complete(self, prompt, raw, on_delta=None):
+                context = json.loads(raw)
+                if "Independently evaluate" in prompt:
+                    emit_reply_delta('{"verdict"')
+                    evidence = context["current_message"]["id"]
+                    return json.dumps({
+                        "verdict": "continue",
+                        "rationale": "Need a name.",
+                        "findings": [{
+                            "description": "The requester can name the audience.",
+                            "owner": "pm",
+                            "user_actionable": True,
+                            "decision_impact": "Who the first release is for.",
+                            "evidence_ids": [evidence],
+                            "item_ids": [],
+                            "suggested_mode": "clarify",
+                        }],
+                    })
+                if "Follow the review" in prompt:
+                    if on_delta:
+                        on_delta("Hel")
+                        on_delta("lo")
+                    return '{"mode":"answer","reply":"Hello","question":null,"target":null}'
+                emit_reply_delta('{"operations"')
+                return '{"operations":[]}'
+
+        with TemporaryDirectory() as directory:
+            app = create_pilot_app(
+                model=Model(),
+                trace_dir=Path(directory),
+                origin="http://testserver",
+                access_code=None,
+                lookup=None,
+                strategy="br",
+            )
+            with TestClient(app) as client:
+                headers = {"Origin": "http://testserver"}
+                started = client.post("/api/session", json={"mode": "review"}, headers=headers)
+                self.assertEqual(started.status_code, 200)
+                with client.stream(
+                    "POST", "/api/action", json={"action": "message", "text": "hello"}, headers=headers,
+                ) as response:
+                    self.assertIn("text/event-stream", response.headers["content-type"])
+                    body = b"".join(response.iter_bytes()).decode()
+        events = _sse_events(body)
+        tokens = [payload["text"] for kind, payload in events if kind == "token"]
+        self.assertEqual(tokens, ["Hel", "lo"])
+        self.assertIn("event: token", body)
+        self.assertEqual(events[-1][0], "done")
+        self.assertIn("Hello", events[-1][1]["messages"][-1]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

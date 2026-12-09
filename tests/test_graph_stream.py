@@ -2,6 +2,7 @@ import unittest
 
 from discovery.checkpointing import default_checkpointer
 from discovery.graph import build_b, build_br
+from discovery.nodes import emit_reply_delta
 from discovery.state import Action, DiscoveryFinding, Preview, Proposal, Review
 from discovery.web import derived_lookup_offer
 
@@ -78,3 +79,33 @@ class GraphStreamTests(unittest.TestCase):
         self.assertEqual(outcome.snapshot.status, "awaiting_confirmation")
         self.assertIsNotNone(outcome.snapshot.recommendation)
         self.assertIn("Summary", outcome.response)
+
+    def test_plan_reply_streams_natural_language_tokens_only(self):
+        def extract(_state):
+            emit_reply_delta('{"operations"')
+            return ()
+
+        def review(_state):
+            emit_reply_delta('{"verdict"')
+            return Review("continue", "Keep going.")
+
+        def plan(_state):
+            emit_reply_delta("Hel")
+            emit_reply_delta("lo")
+            return Action("Hello")
+
+        graph = build_br(
+            extract=extract,
+            validate=lambda _: Preview(()),
+            review=review,
+            plan=plan,
+        )
+
+        events = list(graph.stream_turn("session", "Draft a dashboard"))
+
+        tokens = [payload["text"] for kind, payload in events if kind == "token"]
+        self.assertEqual(tokens, ["Hel", "lo"])
+        self.assertNotIn('{"operations"', tokens)
+        self.assertNotIn('{"verdict"', tokens)
+        self.assertEqual(events[-1][0], "done")
+        self.assertIn("Hello", events[-1][1].response)

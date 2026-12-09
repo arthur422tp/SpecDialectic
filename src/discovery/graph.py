@@ -92,12 +92,12 @@ class DiscoveryGraph:
         command: TurnCommand = "message",
         configurable: dict | None = None,
     ) -> Iterator[tuple[str, object]]:
-        """Yield ("progress", {"stage"}) events, then ("done", TurnOutcome).
+        """Yield progress, plan reply tokens, then ("done", TurnOutcome).
 
         Streams with stream_mode=["updates", "custom"]. graph.stream is synchronous.
         Async ASGI routes must not iterate this on the event loop; consume it from
-        a worker thread (asyncio.to_thread) and push events back. Plan tokens are
-        not emitted here.
+        a worker thread (asyncio.to_thread) and push events back. Custom ``text``
+        payloads become ("token", {"text"}) and are only written during plan reply.
         """
         payload, config = self._prepare_turn(session_id, text, command, configurable)
         outcome = None
@@ -106,9 +106,14 @@ class DiscoveryGraph:
             payload, config, stream_mode=["updates", "custom"],
         ):
             if mode == "custom":
-                stage = data.get("stage") if isinstance(data, dict) else None
-                if isinstance(stage, str) and stage:
-                    yield ("progress", {"stage": stage})
+                if isinstance(data, dict):
+                    stage = data.get("stage")
+                    text_delta = data.get("text")
+                    if isinstance(text_delta, str) and text_delta and not stage:
+                        yield ("token", {"text": text_delta})
+                        continue
+                    if isinstance(stage, str) and stage:
+                        yield ("progress", {"stage": stage})
                 continue
             if mode != "updates" or not isinstance(data, dict):
                 continue

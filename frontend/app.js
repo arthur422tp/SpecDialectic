@@ -30,8 +30,19 @@ function showStreamProgress(stage) {
   const label = stageLabels[stage];
   if (!label) return;
   const pending = document.querySelector(".pending-reply");
-  if (pending) pending.textContent = `${label}…`;
-  else get("status").textContent = `${label}…`;
+  if (pending && !pending.dataset.streaming) pending.textContent = `${label}…`;
+  else if (!pending) get("status").textContent = `${label}…`;
+}
+
+function appendStreamToken(text) {
+  if (!text) return;
+  const pending = document.querySelector(".pending-reply");
+  if (!pending) return;
+  if (!pending.dataset.streaming) {
+    pending.dataset.streaming = "1";
+    pending.textContent = "";
+  }
+  pending.textContent += text;
 }
 
 async function readEventStream(response) {
@@ -49,6 +60,7 @@ async function readEventStream(response) {
     if (!dataLines.length) return;
     const payload = JSON.parse(dataLines.join("\n"));
     if (event === "progress") showStreamProgress(payload.stage);
+    else if (event === "token" && typeof payload.text === "string") appendStreamToken(payload.text);
     else if (event === "error") throw new Error(payload.error ?? "目前無法連線。");
     else if (event === "done") view = payload;
   };

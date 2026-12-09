@@ -84,10 +84,15 @@ class PlatformRuntime:
         self.setup_token = setup_token
         self.rd_graph = build_rd_reply_graph(self.complete)
 
-    def complete(self, *args):
+    def complete(self, *args, on_delta=None):
         if self.model is None:
             raise UserInputError("請先完成模型設定。")
-        return self.model.complete(*args)
+        from .llm import accepts_keyword
+
+        method = self.model.complete
+        if on_delta is not None and accepts_keyword(method, "on_delta"):
+            return method(*args, on_delta=on_delta)
+        return method(*args)
 
     def graph_for(self, strategy):
         return get_or_build_graph(
