@@ -61,9 +61,11 @@ def restore_state(row):
     return SESSION.validate_python(row["state"]) if row["state"] is not None else Session()
 
 
-class PlatformServer(BoundedHTTPServer):
+class PlatformRuntime:
+    """Shared platform state for the stdlib server and the FastAPI app."""
+
     def __init__(
-        self, address, *, origin, model, lookup=None, strategy="b",
+        self, *, origin, model, lookup=None, strategy="b",
         trusted_proxy=None, setup_token=None, checkpointer=None,
     ):
         if strategy not in ("b", "br"):
@@ -81,13 +83,16 @@ class PlatformServer(BoundedHTTPServer):
         self._session_graph_locks_guard = Lock()
         self.setup_token = setup_token
         self.rd_graph = build_rd_reply_graph(self.complete)
-        super().__init__(address, PlatformHandler)
 
-
-    def complete(self, *args):
+    def complete(self, *args, on_delta=None):
         if self.model is None:
             raise UserInputError("請先完成模型設定。")
-        return self.model.complete(*args)
+        from .llm import accepts_keyword
+
+        method = self.model.complete
+        if on_delta is not None and accepts_keyword(method, "on_delta"):
+            return method(*args, on_delta=on_delta)
+        return method(*args)
 
     def graph_for(self, strategy):
         return get_or_build_graph(
@@ -106,6 +111,12 @@ class PlatformServer(BoundedHTTPServer):
                 lock = RLock()
                 self.session_graph_locks[key] = lock
             return lock
+
+
+class PlatformServer(PlatformRuntime, BoundedHTTPServer):
+    def __init__(self, address, **kwargs):
+        PlatformRuntime.__init__(self, **kwargs)
+        BoundedHTTPServer.__init__(self, address, PlatformHandler)
 
 
 class HealthHandler(PilotHandler):
@@ -704,7 +715,7 @@ def load_stored_model():
         return None, True
 
 
-def main():
+def platform_serve_kwargs():
     origin = os.environ.get("PLATFORM_ORIGIN", "http://127.0.0.1:8766")
     strategy = os.getenv("DISCOVERY_WEB_STRATEGY", "b")
     lookup = startup_lookup(os.environ, "br")
@@ -721,16 +732,34 @@ def main():
     else:
         migrate_plaintext_model_settings()
     setup_token = secrets.token_urlsafe(24) if model is None and not repair else None
-    address = (os.getenv("PLATFORM_BIND", "127.0.0.1"), int(os.getenv("PLATFORM_PORT", "8766")))
-    with platform_checkpoint_saver() as checkpointer, PlatformServer(
-        address, origin=origin, model=model, lookup=lookup,
-        strategy=strategy, trusted_proxy=trusted_proxy, setup_token=setup_token,
-        checkpointer=checkpointer,
-    ) as server, platform_health_server(int(os.getenv("PLATFORM_HEALTH_PORT", "8767"))):
-        print(f"Platform available at {origin}", flush=True)
-        if setup_token:
-            print(f"One-time browser model setup code: {setup_token}", flush=True)
-        server.serve_forever()
+    return {
+        "origin": origin,
+        "model": model,
+        "lookup": lookup,
+        "strategy": strategy,
+        "trusted_proxy": trusted_proxy,
+        "setup_token": setup_token,
+    }
+
+
+def announce_platform(origin, setup_token):
+    print(f"Platform available at {origin}", flush=True)
+    if setup_token:
+        print(f"One-time browser model setup code: {setup_token}", flush=True)
+
+
+def main():
+    import uvicorn
+
+    from .platform_asgi import create_platform_app
+
+    kwargs = platform_serve_kwargs()
+    host = os.getenv("PLATFORM_BIND", "127.0.0.1")
+    port = int(os.getenv("PLATFORM_PORT", "8766"))
+    with platform_checkpoint_saver() as checkpointer:
+        app = create_platform_app(**kwargs, checkpointer=checkpointer)
+        announce_platform(kwargs["origin"], kwargs["setup_token"])
+        uvicorn.run(app, host=host, port=port)
 
 
 if __name__ == "__main__":

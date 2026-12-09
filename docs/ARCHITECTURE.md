@@ -68,7 +68,7 @@ class DiscoveryGraphState(TypedDict, total=False):
     response: str
 ```
 
-Current user message gets server identity before analysis; history plus this message form evidence context. Preview is built on a copy of committed base. No domain mutation until commit. A's conversation records never expose typed state. Internal findings and unchosen alternatives are traces, not evidence or facts. Per-turn invocation; optional LangGraph checkpointer holds **execution** state only; committed domain state lives in application persistence (`discovery_sessions`). Turn-local `interrupt` is allowed for lookup／confirm; a session is many runs; business tables remain authoritative. No cross-turn message reducer. Long-running session runs, streaming, and an HTTP server swap stay out of this batch. C/D-specific fields added only if activated.
+Current user message gets server identity before analysis; history plus this message form evidence context. Preview is built on a copy of committed base. No domain mutation until commit. A's conversation records never expose typed state. Internal findings and unchosen alternatives are traces, not evidence or facts. Per-turn invocation; optional LangGraph checkpointer holds **execution** state only; committed domain state lives in application persistence (`discovery_sessions`). Turn-local `interrupt` is allowed for lookup／confirm; a session is many runs; business tables remain authoritative. No cross-turn message reducer. Long-running session runs stay out of this batch. FastAPI serves Pilot and Platform. SSE carries `progress` and plan `token` events; only the `done` view is committed UI state. C/D-specific fields added only if activated.
 
 ### 2.2 Repository boundary
 
@@ -218,7 +218,7 @@ ACTIVE maximum four provider attempts in total including retries and any compose
 
 Fatal extraction failure: commit user input and safe no-change reply. Individual invalid operation: discard only affected operations; log. B+R reviewer/plan failure after structurally valid preview: keep independent structurally valid changes, mark review INCONCLUSIVE, use deterministic grounded summary, no claim of approval; if outcome cannot be assembled safely, fall back to no-change. Reviewer/plan failure must not be recorded as CONVERGED. D Critic failure uses no-change because its role is semantic candidate acceptance. No intermediate writes. Question events record actually returned main question, not candidate or user-read guarantee. No transaction held during model calls. Local trace records attempts, timeouts, rejected operations, selected action, review findings, disposition and current revision. No secret data sent without consent.
 
-Latency targets in SPEC §9.1 are provisional. Sync CLI first; structured partial JSON is not a meaningful text stream. Measure end-to-end from input to committed reply; do not count artificial progress as first meaningful text. If future streaming, distinguish provisional output from committed results.
+Latency targets in SPEC §9.1 are provisional. Sync CLI first; structured partial JSON is not a meaningful text stream. Measure end-to-end from input to committed reply; do not count artificial progress as first meaningful text. SSE `progress` and `token` events are provisional; only the `done` view is committed UI state.
 
 ## 6. Export and evaluation architecture
 

@@ -2,7 +2,6 @@
 
 import os
 import unittest
-from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -188,28 +187,15 @@ class PlatformModelCryptoTests(unittest.TestCase):
     def test_main_issues_setup_token_only_when_settings_can_be_created(self):
         captured = {}
 
-        class FakeServer:
-            def __init__(self, address, **kwargs):
-                captured["setup_token"] = kwargs["setup_token"]
-                captured["model"] = kwargs["model"]
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                return False
-
-            def serve_forever(self):
-                return None
-
-        @contextmanager
-        def no_health(_port):
-            yield SimpleNamespace()
+        def fake_app(**kwargs):
+            captured["setup_token"] = kwargs["setup_token"]
+            captured["model"] = kwargs["model"]
+            return SimpleNamespace()
 
         with patch("discovery.platform_web.environment_model", return_value=None), patch(
             "discovery.platform_web.load_stored_model", return_value=(None, False)
-        ), patch("discovery.platform_web.PlatformServer", FakeServer), patch(
-            "discovery.platform_web.platform_health_server", no_health
+        ), patch("discovery.platform_asgi.create_platform_app", fake_app), patch(
+            "uvicorn.run"
         ), patch("builtins.print"):
             main()
         self.assertTrue(captured["setup_token"])
@@ -217,8 +203,8 @@ class PlatformModelCryptoTests(unittest.TestCase):
         captured.clear()
         with patch("discovery.platform_web.environment_model", return_value=None), patch(
             "discovery.platform_web.load_stored_model", return_value=(None, True)
-        ), patch("discovery.platform_web.PlatformServer", FakeServer), patch(
-            "discovery.platform_web.platform_health_server", no_health
+        ), patch("discovery.platform_asgi.create_platform_app", fake_app), patch(
+            "uvicorn.run"
         ), patch("builtins.print"):
             main()
         self.assertIsNone(captured["setup_token"])
@@ -229,31 +215,16 @@ class PlatformModelCryptoTests(unittest.TestCase):
         db = _Db({"settings": {"endpoint": ENDPOINT, "model": MODEL, "api_key": API_KEY}})
         captured = {}
 
-        class FakeServer:
-            def __init__(self, address, **kwargs):
-                captured["setup_token"] = kwargs["setup_token"]
-                captured["model"] = kwargs["model"]
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                return False
-
-            def serve_forever(self):
-                return None
-
-        @contextmanager
-        def no_health(_port):
-            yield SimpleNamespace()
+        def fake_app(**kwargs):
+            captured["setup_token"] = kwargs["setup_token"]
+            captured["model"] = kwargs["model"]
+            return SimpleNamespace()
 
         with patch.dict(os.environ, {"PLATFORM_SETTINGS_KEY": self.key}), patch(
             "discovery.platform_web.environment_model", return_value=env_model
         ), patch("discovery.platform_web.connect", return_value=db), patch(
-            "discovery.platform_web.PlatformServer", FakeServer
-        ), patch("discovery.platform_web.platform_health_server", no_health), patch(
-            "builtins.print"
-        ):
+            "discovery.platform_asgi.create_platform_app", fake_app
+        ), patch("uvicorn.run"), patch("builtins.print"):
             main()
         self.assertIs(captured["model"], env_model)
         self.assertIsNone(captured["setup_token"])

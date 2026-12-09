@@ -38,6 +38,7 @@
 | DD-027 | Persistent RD handoff pilot | PostgreSQL + Docker Compose, account identity and scoped authorization — IMPLEMENTATION_PLAN §6 |
 | DD-028 | Session, Project and workspace-wide Wiki | boundaries defined now; Wiki schema and retrieval follow the first use case — ROADMAP §3.1 |
 | DD-029 | Turn-local interrupt ≠ long-running session run; checkpoint is execution-only | accepted — phase 3; ARCHITECTURE §2 |
+| DD-030 | SSE transport ≠ business commit; authoritative view is `done` / JSON response | accepted — phase 4; ARCHITECTURE §2, §5 |
 
 ## 2. Open decisions
 
@@ -49,4 +50,4 @@
 
 ## 3. Revision policy
 
-This index preserves decision IDs from v1.0.0; DD-010 and DD-018 clarified to distinguish turn critic and qualitative convergence. New decisions DD-020–026 record v1.1.0 scope. DD-029 records the phase 3 turn-local interrupt boundary. Update authoritative and dependent docs together; stage progression requires evidence and explicit decision. Reconstructed from accessible v1.0.0 source; no empirical evidence, code or repository changes.
+This index preserves decision IDs from v1.0.0; DD-010 and DD-018 clarified to distinguish turn critic and qualitative convergence. New decisions DD-020–026 record v1.1.0 scope. DD-029 records the phase 3 turn-local interrupt boundary. DD-030 records that SSE is transport only and the committed UI view is `done` or a JSON response. Update authoritative and dependent docs together; stage progression requires evidence and explicit decision. Reconstructed from accessible v1.0.0 source; no empirical evidence, code or repository changes.

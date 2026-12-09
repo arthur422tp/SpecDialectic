@@ -1,11 +1,17 @@
 import io
+import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock
+
+from fastapi.testclient import TestClient
 
 from discovery.domain import RequirementItem
 from discovery.runner import ARM_BUILDERS
 from discovery.state import Snapshot
 from discovery.web import PilotSession
+from discovery.web_asgi import create_pilot_app
 
 
 class PilotSessionTests(unittest.TestCase):
@@ -91,50 +97,42 @@ class PilotSessionTests(unittest.TestCase):
         self.assertIn('"event": "pause"', trace.getvalue())
 
 
+def _sse_payload(body):
+    events = []
+    for block in body.split("\n\n"):
+        event, data = "message", None
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                event = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                data = json.loads(line.split(":", 1)[1].strip())
+        if data is not None:
+            events.append((event, data))
+    return events[-1][1]
+
+
 class PilotHTTPTests(unittest.TestCase):
     def test_local_pilot_accepts_model_settings_from_start_form(self):
-        import json
-        from http.client import HTTPConnection
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
-        from threading import Thread
-
-        from discovery.web import PilotServer
-
         origin = "http://127.0.0.1:8765"
-        with TemporaryDirectory() as directory, PilotServer(
-            ("127.0.0.1", 0), model=None, trace_dir=Path(directory), origin=origin, access_code=None,
-        ) as server:
-            worker = Thread(target=server.serve_forever)
-            worker.start()
-            connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
-            try:
-                connection.request("GET", "/api/session")
-                response = connection.getresponse()
-                self.assertTrue(json.loads(response.read())["needs_model"])
+        with TemporaryDirectory() as directory:
+            app = create_pilot_app(
+                model=None, trace_dir=Path(directory), origin=origin, access_code=None,
+                lookup=None, strategy="b",
+            )
+            with TestClient(app) as client:
+                self.assertTrue(client.get("/api/session").json()["needs_model"])
                 settings = {"endpoint": "https://model.example.invalid/v1/chat/completions",
                             "model": "test-model", "api_key": "test-key"}
-                connection.request("POST", "/api/session", json.dumps({
-                    "mode": "quick", "model_settings": settings,
-                }), {"Origin": origin, "Content-Type": "application/json"})
-                response = connection.getresponse()
-                self.assertEqual(response.status, 200)
-                self.assertNotIn(b"test-key", response.read())
-                self.assertEqual(next(iter(server.sessions.values())).strategy, "b")
-            finally:
-                connection.close()
-                server.shutdown()
-                worker.join()
+                started = client.post(
+                    "/api/session",
+                    json={"mode": "quick", "model_settings": settings},
+                    headers={"Origin": origin},
+                )
+                self.assertEqual(started.status_code, 200)
+                self.assertNotIn("test-key", started.text)
+                self.assertEqual(next(iter(app.state.runtime.sessions.values())).strategy, "b")
 
     def test_separate_browsers_and_confirmation_over_http(self):
-        import json
-        from http.client import HTTPConnection
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
-        from threading import Thread
-
-        from discovery.web import PilotServer
-
         class Model:
             def complete(self, prompt, raw):
                 if "Rewrite the RD notes" in prompt:
@@ -150,23 +148,27 @@ class PilotHTTPTests(unittest.TestCase):
                              "source": "human", "evidence_ids": [evidence]},
                 }]})
 
+        origin = "https://pilot.example.test"
         with TemporaryDirectory() as directory:
-            origin = "https://pilot.example.test"
-            server = PilotServer(("127.0.0.1", 0), model=Model(),
-                                 trace_dir=Path(directory), origin=origin, access_code="code")
-            worker = Thread(target=server.serve_forever)
-            worker.start()
-            connection = HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            app = create_pilot_app(
+                model=Model(), trace_dir=Path(directory), origin=origin, access_code="code",
+                lookup=None, strategy="b",
+            )
+            with TestClient(app) as client:
+                def request(method, path, data=None, cookie=None):
+                    headers = {"Origin": origin}
+                    if cookie:
+                        headers["Cookie"] = cookie
+                    client.cookies.clear()
+                    if method == "GET":
+                        response = client.get(path, headers=headers)
+                    else:
+                        response = client.post(path, json=data, headers=headers)
+                    raw = response.content
+                    if "text/event-stream" in response.headers.get("content-type", ""):
+                        raw = json.dumps(_sse_payload(raw.decode())).encode()
+                    return response.status_code, response.headers.get("set-cookie"), raw
 
-            def request(method, path, data=None, cookie=None):
-                headers = {"Origin": origin, "Content-Type": "application/json"}
-                if cookie:
-                    headers["Cookie"] = cookie
-                connection.request(method, path, json.dumps(data) if data is not None else None, headers)
-                response = connection.getresponse()
-                return response.status, response.getheader("Set-Cookie"), response.read()
-
-            try:
                 self.assertEqual(request("GET", "/")[0], 200)
                 self.assertEqual(request("POST", "/api/session", {"code": "wrong"})[0], 403)
                 status, cookie, _ = request("POST", "/api/session", {"code": "code", "mode": "review"})
@@ -180,9 +182,11 @@ class PilotHTTPTests(unittest.TestCase):
                 snapshot = json.loads(raw)
                 recommendation = snapshot["recommendation"]
                 self.assertEqual(snapshot["status"], "awaiting_confirmation")
-                self.assertEqual(request("POST", "/api/action", {
+                status, _, raw = request("POST", "/api/action", {
                     "action": "confirm", "recommendation": {"turn_id": "stale", "revision": 0},
-                }, cookie)[0], 400)
+                }, cookie)
+                self.assertEqual(status, 200)
+                self.assertIn("草稿已更新", json.loads(raw)["error"])
                 status, _, raw = request("POST", "/api/action", {
                     "action": "confirm", "recommendation": recommendation,
                 }, cookie)
@@ -223,8 +227,3 @@ class PilotHTTPTests(unittest.TestCase):
                 self.assertEqual(result["draft"], snapshot["draft"].replace(
                     "Awaiting requester confirmation", "Confirmed by requester",
                 ))
-            finally:
-                connection.close()
-                server.shutdown()
-                worker.join()
-                server.server_close()

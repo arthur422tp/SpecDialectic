@@ -2,16 +2,15 @@ services:
   pilot:
     build: .
     restart: unless-stopped
+    environment:
+      DISCOVERY_TRACE_DIR: /tmp/discovery-traces
     command:
-      - /app/.venv/bin/python
-      - -m
-      - discovery.web
-      - --bind
+      - /app/.venv/bin/uvicorn
+      - discovery.web_asgi:app
+      - --host
       - 0.0.0.0
       - --port
       - '${PILOT_PORT:-8765}'
-      - --trace-dir
-      - /tmp/discovery-traces
     ports:
       - "127.0.0.1:${PILOT_PORT:-8765}:${PILOT_PORT:-8765}"
     healthcheck:

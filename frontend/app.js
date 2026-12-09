@@ -8,6 +8,74 @@ const statusLabels = {
 };
 let current;
 let busy = false;
+const stageLabels = {
+  load: "正在讀取內容",
+  reset: "正在準備這一輪",
+  retrieve: "正在查找相關內容",
+  extract: "正在整理需求",
+  propose: "正在提出草稿",
+  chat: "正在回覆",
+  validate: "正在檢查草稿",
+  review: "正在回顧",
+  plan: "正在整理回覆",
+  block: "正在確認阻礙",
+  lookup: "正在處理搜尋",
+  commit: "正在儲存",
+  render: "正在整理畫面",
+  confirm: "正在確認",
+  fallback: "正在改用備援回覆",
+};
+
+function showStreamProgress(stage) {
+  const label = stageLabels[stage];
+  if (!label) return;
+  const pending = document.querySelector(".pending-reply");
+  if (pending && !pending.dataset.streaming) pending.textContent = `${label}…`;
+  else if (!pending) get("status").textContent = `${label}…`;
+}
+
+function appendStreamToken(text) {
+  if (!text) return;
+  const pending = document.querySelector(".pending-reply");
+  if (!pending) return;
+  if (!pending.dataset.streaming) {
+    pending.dataset.streaming = "1";
+    pending.textContent = "";
+  }
+  pending.textContent += text;
+}
+
+async function readEventStream(response) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let view = null;
+  const consume = (block) => {
+    let event = "message";
+    const dataLines = [];
+    for (const line of block.split("\n")) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+    }
+    if (!dataLines.length) return;
+    const payload = JSON.parse(dataLines.join("\n"));
+    if (event === "progress") showStreamProgress(payload.stage);
+    else if (event === "token" && typeof payload.text === "string") appendStreamToken(payload.text);
+    else if (event === "error") throw new Error(payload.error ?? "目前無法連線。");
+    else if (event === "done") view = payload;
+  };
+  while (true) {
+    const { done, value } = await reader.read();
+    buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+    const blocks = buffer.split("\n\n");
+    buffer = blocks.pop();
+    for (const block of blocks) consume(block);
+    if (done) break;
+  }
+  if (buffer.trim()) consume(buffer);
+  if (!view) throw new Error("目前無法連線。");
+  return view;
+}
 
 async function request(path, data) {
   if (platformSession) {
@@ -22,6 +90,8 @@ async function request(path, data) {
     body: JSON.stringify(data),
   };
   const response = await fetch(path, options);
+  const type = response.headers.get("content-type") || "";
+  if (type.includes("text/event-stream")) return readEventStream(response);
   const result = await response.json();
   if (!response.ok && !("requires_code" in result)) {
     throw new Error(result.error ?? "目前無法連線。");

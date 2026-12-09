@@ -441,3 +441,28 @@ class ChatCompletionsTests(unittest.TestCase):
             "response_format": {"type": "json_object"},
         })
         connection.close.assert_called_once()
+
+    @patch("discovery.llm.http.client.HTTPSConnection")
+    def test_on_delta_receives_reply_text_not_json(self, connect):
+        response = connect.return_value.getresponse.return_value.__enter__.return_value
+        response.status = 200
+        response.read.return_value = json.dumps({
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {"content": '{"mode":"answer","reply":"Hello","question":null}'},
+            }],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2},
+        }).encode()
+        model = ChatCompletionsModel("https://example.test/v1/chat/completions", "test-model")
+        deltas = []
+        completion = model.complete("Return JSON", "{}", on_delta=deltas.append)
+        self.assertEqual(deltas, ["Hello"])
+        self.assertIn('"mode"', completion.text)
+
+        response.read.return_value = json.dumps({
+            "choices": [{"finish_reason": "stop", "message": {"content": '{"operations":[]}'}}],
+            "usage": {},
+        }).encode()
+        extract_deltas = []
+        model.complete("Return JSON", "{}", on_delta=extract_deltas.append)
+        self.assertEqual(extract_deltas, [])
