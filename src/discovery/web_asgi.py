@@ -6,6 +6,7 @@ import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
@@ -16,6 +17,7 @@ from .errors import UserInputError
 from .model_setup import environment_model
 from .public_lookup import startup_lookup
 from .sse import is_streamable_action, iterate_sse
+from .transport import TURN_TIMEOUT_MESSAGE, TurnCancelled, turn_cancel
 from .web import (
     ASSET_ROUTES,
     ASSETS,
@@ -65,7 +67,17 @@ def _streamable_body(raw, content_type):
     return isinstance(action, str) and is_streamable_action(action)
 
 
-def _pilot_action_events(session, data):
+def _finish_stream(emit, view):
+    cancel = turn_cancel.get()
+    if cancel is not None and cancel.reason == "deadline":
+        emit("error", {"error": TURN_TIMEOUT_MESSAGE})
+        return
+    if cancel is not None and cancel.is_set():
+        return
+    emit("done", view)
+
+
+def _pilot_action_events(session, data, request):
     def worker(emit):
         def sink(kind, payload):
             if kind in ("progress", "token") and isinstance(payload, dict):
@@ -75,7 +87,11 @@ def _pilot_action_events(session, data):
         try:
             with session.lock:
                 view = session.apply(data)
-            emit("done", view)
+            _finish_stream(emit, view)
+        except TurnCancelled:
+            cancel = turn_cancel.get()
+            if cancel is not None and cancel.reason == "deadline":
+                emit("error", {"error": TURN_TIMEOUT_MESSAGE})
         except UserInputError as error:
             emit("error", {"error": str(error)})
         except (ValueError, TypeError, KeyError):
@@ -85,7 +101,7 @@ def _pilot_action_events(session, data):
         finally:
             action_stream_sink.reset(token)
 
-    return iterate_sse(worker)
+    return iterate_sse(worker, request)
 
 
 def pilot_get(runtime, path, token):
@@ -202,7 +218,7 @@ def create_pilot_app(*, model, trace_dir, origin, access_code, lookup, strategy)
             if session is None:
                 return _json(401, {"error": "測試場次已失效，請重新整理頁面。"})
             return StreamingResponse(
-                _pilot_action_events(session, data),
+                _pilot_action_events(session, data, request),
                 media_type="text/event-stream",
             )
         return await asyncio.to_thread(
@@ -219,18 +235,28 @@ def create_pilot_app(*, model, trace_dir, origin, access_code, lookup, strategy)
 
 
 def default_pilot_app():
-    trace_dir = Path("discovery-traces")
-    trace_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    port = os.getenv("PILOT_PORT", "8765")
+    configured_origin = os.getenv("DISCOVERY_PILOT_ORIGIN")
+    origin = configured_origin or f"http://127.0.0.1:{port}"
     access_code = os.getenv("DISCOVERY_PILOT_CODE")
+    if configured_origin:
+        url = urlsplit(origin)
+        if (
+            not access_code or url.scheme != "https" or not url.hostname
+            or url.path or url.query or url.fragment or url.username
+        ):
+            raise RuntimeError("DISCOVERY_PILOT_ORIGIN requires an HTTPS origin and DISCOVERY_PILOT_CODE")
+    trace_dir = Path(os.getenv("DISCOVERY_TRACE_DIR", "discovery-traces"))
+    trace_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     model = environment_model()
     if access_code and model is None:
         raise RuntimeError("A shared pilot requires model configuration on the host.")
     return create_pilot_app(
         model=model,
         trace_dir=trace_dir,
-        origin="http://127.0.0.1:8765",
+        origin=origin,
         access_code=access_code,
-        lookup=startup_lookup(os.environ, "br", requested=False),
+        lookup=startup_lookup(os.environ, "br", requested=os.getenv("DISCOVERY_MARKET_LOOKUP") == "1"),
         strategy=os.getenv("DISCOVERY_WEB_STRATEGY", "b"),
     )
 

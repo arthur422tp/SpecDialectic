@@ -512,15 +512,18 @@ def main():
         if access_code and model is None:
             parser.error("A shared pilot requires model configuration on the host.")
         args.trace_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with PilotServer((args.bind, args.port), model=model, trace_dir=args.trace_dir,
-                         origin=origin, access_code=access_code, lookup=lookup,
-                         strategy=strategy) as server:
-            print(f"Pilot available at {origin}", flush=True)
-            server.serve_forever()
     except (KeyError, OSError, ValueError) as error:
         parser.error(str(error))
-    except KeyboardInterrupt:
-        pass
+    import uvicorn
+
+    from .web_asgi import create_pilot_app
+
+    app = create_pilot_app(
+        model=model, trace_dir=args.trace_dir, origin=origin, access_code=access_code,
+        lookup=lookup, strategy=strategy,
+    )
+    print(f"Pilot available at {origin}", flush=True)
+    uvicorn.run(app, host=args.bind, port=args.port)
 
 
 if __name__ == "__main__":

@@ -10,4 +10,4 @@ ENV PYTHONPATH=/app/src
 USER 10001:10001
 HEALTHCHECK --interval=30s --timeout=6s --start-period=10s CMD ["/app/.venv/bin/python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.getenv('PLATFORM_PORT', '8766'), timeout=5)"]
 
-CMD ["/app/.venv/bin/python", "-m", "discovery.platform_web"]
+CMD ["sh", "-c", "exec /app/.venv/bin/uvicorn discovery.platform_asgi:app --host ${PLATFORM_BIND:-0.0.0.0} --port ${PLATFORM_PORT:-8766}"]

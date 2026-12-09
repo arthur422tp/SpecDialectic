@@ -217,6 +217,79 @@ class PilotAsgiTests(unittest.TestCase):
         self.assertEqual(events[-1][0], "done")
         self.assertIn("Hello", events[-1][1]["messages"][-1]["text"])
 
+    def test_disconnect_cancels_inflight_turn(self):
+        from threading import Event
+        from unittest.mock import patch
+
+        from discovery.transport import TurnCancelled, turn_cancel
+        from discovery.web import PilotSession
+
+        started = Event()
+        seen = {}
+
+        def slow(self, data, retrieve=None):
+            cancel = turn_cancel.get()
+            seen["cancel"] = cancel
+            started.set()
+            cancel.wait(3)
+            raise TurnCancelled()
+
+        with TemporaryDirectory() as directory:
+            app = create_pilot_app(
+                model=object(),
+                trace_dir=Path(directory),
+                origin="http://testserver",
+                access_code=None,
+                lookup=None,
+                strategy="b",
+            )
+            with TestClient(app) as client:
+                headers = {"Origin": "http://testserver"}
+                started_session = client.post("/api/session", json={"mode": "quick"}, headers=headers)
+                self.assertEqual(started_session.status_code, 200)
+                with patch.object(PilotSession, "apply", slow), client.stream(
+                    "POST", "/api/action", json={"action": "message", "text": "hello"}, headers=headers,
+                ) as response:
+                    self.assertEqual(response.status_code, 200)
+                    self.assertTrue(started.wait(2))
+        self.assertEqual(seen["cancel"].reason, "disconnect")
+        self.assertTrue(seen["cancel"].is_set())
+
+    def test_turn_deadline_ends_stream_with_error(self):
+        from unittest.mock import patch
+
+        from discovery.transport import TURN_TIMEOUT_MESSAGE, TurnCancelled, turn_cancel
+
+        class Model:
+            def complete(self, prompt, raw, on_delta=None):
+                cancel = turn_cancel.get()
+                if cancel is None or not cancel.wait(2):
+                    return '{"operations":[]}'
+                raise TurnCancelled()
+
+        with TemporaryDirectory() as directory, patch.dict("os.environ", {"DISCOVERY_TURN_TIMEOUT_SECONDS": "0.25"}):
+            app = create_pilot_app(
+                model=Model(),
+                trace_dir=Path(directory),
+                origin="http://testserver",
+                access_code=None,
+                lookup=None,
+                strategy="b",
+            )
+            with TestClient(app) as client:
+                headers = {"Origin": "http://testserver"}
+                started = client.post("/api/session", json={"mode": "quick"}, headers=headers)
+                self.assertEqual(started.status_code, 200)
+                with client.stream(
+                    "POST", "/api/action", json={"action": "message", "text": "hello"}, headers=headers,
+                ) as response:
+                    self.assertIn("text/event-stream", response.headers["content-type"])
+                    body = b"".join(response.iter_bytes()).decode()
+        events = _sse_events(body)
+        self.assertEqual(events[-1][0], "error")
+        self.assertEqual(events[-1][1]["error"], TURN_TIMEOUT_MESSAGE)
+        self.assertNotIn("event: done", body)
+
 
 if __name__ == "__main__":
     unittest.main()

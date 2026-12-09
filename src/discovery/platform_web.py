@@ -715,7 +715,7 @@ def load_stored_model():
         return None, True
 
 
-def main():
+def platform_serve_kwargs():
     origin = os.environ.get("PLATFORM_ORIGIN", "http://127.0.0.1:8766")
     strategy = os.getenv("DISCOVERY_WEB_STRATEGY", "b")
     lookup = startup_lookup(os.environ, "br")
@@ -732,16 +732,34 @@ def main():
     else:
         migrate_plaintext_model_settings()
     setup_token = secrets.token_urlsafe(24) if model is None and not repair else None
-    address = (os.getenv("PLATFORM_BIND", "127.0.0.1"), int(os.getenv("PLATFORM_PORT", "8766")))
-    with platform_checkpoint_saver() as checkpointer, PlatformServer(
-        address, origin=origin, model=model, lookup=lookup,
-        strategy=strategy, trusted_proxy=trusted_proxy, setup_token=setup_token,
-        checkpointer=checkpointer,
-    ) as server, platform_health_server(int(os.getenv("PLATFORM_HEALTH_PORT", "8767"))):
-        print(f"Platform available at {origin}", flush=True)
-        if setup_token:
-            print(f"One-time browser model setup code: {setup_token}", flush=True)
-        server.serve_forever()
+    return {
+        "origin": origin,
+        "model": model,
+        "lookup": lookup,
+        "strategy": strategy,
+        "trusted_proxy": trusted_proxy,
+        "setup_token": setup_token,
+    }
+
+
+def announce_platform(origin, setup_token):
+    print(f"Platform available at {origin}", flush=True)
+    if setup_token:
+        print(f"One-time browser model setup code: {setup_token}", flush=True)
+
+
+def main():
+    import uvicorn
+
+    from .platform_asgi import create_platform_app
+
+    kwargs = platform_serve_kwargs()
+    host = os.getenv("PLATFORM_BIND", "127.0.0.1")
+    port = int(os.getenv("PLATFORM_PORT", "8766"))
+    with platform_checkpoint_saver() as checkpointer:
+        app = create_platform_app(**kwargs, checkpointer=checkpointer)
+        announce_platform(kwargs["origin"], kwargs["setup_token"])
+        uvicorn.run(app, host=host, port=port)
 
 
 if __name__ == "__main__":

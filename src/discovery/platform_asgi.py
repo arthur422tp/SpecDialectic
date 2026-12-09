@@ -7,7 +7,7 @@ before any progress event stay JSON.
 import asyncio
 import io
 import json
-import threading
+from contextlib import asynccontextmanager
 from ipaddress import ip_address
 
 from fastapi import FastAPI, Request
@@ -15,8 +15,21 @@ from fastapi.responses import StreamingResponse
 from starlette.responses import Response
 
 from .asgi_security import SECURITY_HEADERS
-from .platform_web import PlatformHandler, PlatformRuntime
-from .sse import format_sse, is_streamable_action
+from .checkpointing import close_postgres_saver, platform_checkpoint_saver
+from .platform_web import (
+    PlatformHandler,
+    PlatformRuntime,
+    announce_platform,
+    platform_serve_kwargs,
+)
+from .sse import (
+    client_disconnected,
+    format_sse,
+    is_streamable_action,
+    pull_sse,
+    spawn_sse_worker,
+)
+from .transport import TURN_TIMEOUT_MESSAGE, TurnCancelled
 from .web import action_stream_sink
 
 
@@ -121,59 +134,84 @@ def _sse_or_json(response):
     return response
 
 
-async def _explore_response(server, path, header_items, client, body):
-    loop = asyncio.get_running_loop()
-    events = asyncio.Queue()
+def _timeout_response():
+    body = json.dumps({"error": TURN_TIMEOUT_MESSAGE}, ensure_ascii=False).encode()
+    return Response(body, status_code=504, media_type="application/json")
+
+
+async def _explore_response(server, path, header_items, client, body, request):
     box = {}
 
-    def emit(kind, payload):
-        if kind in ("progress", "token") and isinstance(payload, dict):
-            loop.call_soon_threadsafe(events.put_nowait, (kind, payload))
-
-    def worker():
+    def worker(emit):
         token = action_stream_sink.set(emit)
         try:
             box["response"] = _invoke(server, "POST", path, header_items, client, body)
+        except TurnCancelled:
+            box["cancelled"] = True
         except Exception as exc:
             box["error"] = exc
         finally:
             action_stream_sink.reset(token)
-            loop.call_soon_threadsafe(events.put_nowait, None)
 
-    threading.Thread(target=worker, daemon=True).start()
-    first = await events.get()
+    events, cancel = spawn_sse_worker(worker)
+    first = None
+    try:
+        first = await pull_sse(events, request, cancel)
+    except BaseException:
+        cancel.set("disconnect")
+        raise
+    if client_disconnected(first):
+        cancel.set("disconnect")
+        return Response(status_code=204)
     if first is None:
+        if cancel.reason == "deadline" or box.get("cancelled"):
+            return _timeout_response()
         if "response" not in box:
             raise box.get("error") or RuntimeError("explore failed")
         return _sse_or_json(box["response"])
 
     async def generate():
-        yield format_sse(*first)
-        while True:
-            item = await events.get()
-            if item is None:
-                break
-            yield format_sse(*item)
-        response = box.get("response")
-        payload = _json_body(response) if response is not None else None
-        if response is not None and response.status_code == 200 and isinstance(payload, dict) and "status" in payload:
-            yield format_sse("done", payload)
-            return
-        message = payload.get("error") if isinstance(payload, dict) else None
-        yield format_sse("error", {"error": message or "目前無法連線。"})
+        try:
+            yield format_sse(*first)
+            while True:
+                item = await pull_sse(events, request, cancel)
+                if client_disconnected(item):
+                    return
+                if item is None:
+                    break
+                yield format_sse(*item)
+            if cancel.reason == "deadline" or box.get("cancelled"):
+                yield format_sse("error", {"error": TURN_TIMEOUT_MESSAGE})
+                return
+            response = box.get("response")
+            payload = _json_body(response) if response is not None else None
+            if response is not None and response.status_code == 200 and isinstance(payload, dict) and "status" in payload:
+                yield format_sse("done", payload)
+                return
+            message = payload.get("error") if isinstance(payload, dict) else None
+            yield format_sse("error", {"error": message or "目前無法連線。"})
+        finally:
+            cancel.set("disconnect")
 
     return StreamingResponse(generate(), media_type="text/event-stream")
 
 
 def create_platform_app(
     *, origin, model, lookup=None, strategy="b",
-    trusted_proxy=None, setup_token=None, checkpointer=None,
+    trusted_proxy=None, setup_token=None, checkpointer=None, manage_checkpointer=False,
 ):
     server = PlatformRuntime(
         origin=origin, model=model, lookup=lookup, strategy=strategy,
         trusted_proxy=trusted_proxy, setup_token=setup_token, checkpointer=checkpointer,
     )
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        yield
+        if manage_checkpointer and checkpointer is not None:
+            close_postgres_saver(checkpointer)
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.server = server
 
     @app.middleware("http")
@@ -192,7 +230,7 @@ def create_platform_app(
         client = _peer(request)
         # Sync database and graph work stays off the event loop.
         if request.method == "POST" and _streamable_explore(body):
-            return await _explore_response(server, path, header_items, client, body)
+            return await _explore_response(server, path, header_items, client, body, request)
         return await asyncio.to_thread(
             _invoke, server, request.method, path, header_items, client, body,
         )
@@ -200,3 +238,23 @@ def create_platform_app(
     app.add_api_route("/", endpoint, methods=["GET", "POST"])
     app.add_api_route("/{full_path:path}", endpoint, methods=["GET", "POST"])
     return app
+
+
+def default_platform_app():
+    kwargs = platform_serve_kwargs()
+    announce_platform(kwargs["origin"], kwargs["setup_token"])
+    checkpointer = platform_checkpoint_saver().__enter__()
+    return create_platform_app(**kwargs, checkpointer=checkpointer, manage_checkpointer=True)
+
+
+class _LazyApp:
+    def __init__(self):
+        self._app = None
+
+    def __call__(self, scope, receive, send):
+        if self._app is None:
+            self._app = default_platform_app()
+        return self._app(scope, receive, send)
+
+
+app = _LazyApp()

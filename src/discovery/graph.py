@@ -26,6 +26,7 @@ from .state import (
     TurnCommand,
     TurnOutcome,
 )
+from .transport import TurnCancelled, turn_cancel
 from .validation import validate_domain_patch
 
 # Node names from graph.stream(updates) mapped to progress stage labels.
@@ -102,29 +103,35 @@ class DiscoveryGraph:
         payload, config = self._prepare_turn(session_id, text, command, configurable)
         outcome = None
         interrupted = False
-        for mode, data in self.graph.stream(
-            payload, config, stream_mode=["updates", "custom"],
-        ):
-            if mode == "custom":
-                if isinstance(data, dict):
-                    stage = data.get("stage")
-                    text_delta = data.get("text")
-                    if isinstance(text_delta, str) and text_delta and not stage:
-                        yield ("token", {"text": text_delta})
-                        continue
-                    if isinstance(stage, str) and stage:
-                        yield ("progress", {"stage": stage})
-                continue
-            if mode != "updates" or not isinstance(data, dict):
-                continue
-            if "__interrupt__" in data:
-                interrupted = True
-            for node, update in data.items():
-                if node == "__interrupt__":
+        try:
+            for mode, data in self.graph.stream(
+                payload, config, stream_mode=["updates", "custom"],
+            ):
+                if self._turn_was_cancelled(session_id):
+                    raise TurnCancelled()
+                if mode == "custom":
+                    if isinstance(data, dict):
+                        stage = data.get("stage")
+                        text_delta = data.get("text")
+                        if isinstance(text_delta, str) and text_delta and not stage:
+                            yield ("token", {"text": text_delta})
+                            continue
+                        if isinstance(stage, str) and stage:
+                            yield ("progress", {"stage": stage})
                     continue
-                yield ("progress", {"stage": _PROGRESS_STAGES.get(node, node)})
-                if isinstance(update, dict) and update.get("committed_outcome") is not None:
-                    outcome = update["committed_outcome"]
+                if mode != "updates" or not isinstance(data, dict):
+                    continue
+                if "__interrupt__" in data:
+                    interrupted = True
+                for node, update in data.items():
+                    if node == "__interrupt__":
+                        continue
+                    yield ("progress", {"stage": _PROGRESS_STAGES.get(node, node)})
+                    if isinstance(update, dict) and update.get("committed_outcome") is not None:
+                        outcome = update["committed_outcome"]
+        except TurnCancelled:
+            self._abandon_cancelled(session_id)
+            raise
         if outcome is None and self._checkpointer is not None:
             snapshot = self.graph.get_state(
                 {"configurable": {"thread_id": str(session_id)}}
@@ -139,7 +146,19 @@ class DiscoveryGraph:
                 session_id,
                 {"__interrupt__": True} if interrupted else {},
             )
+        if self._turn_was_cancelled(session_id):
+            raise TurnCancelled()
         yield ("done", outcome)
+
+    def _turn_was_cancelled(self, session_id):
+        cancel = turn_cancel.get()
+        if cancel is None or not cancel.is_set():
+            return False
+        self._abandon_cancelled(session_id)
+        return True
+
+    def _abandon_cancelled(self, session_id):
+        abandon_pending_thread(self._checkpointer, session_id)
 
     def _prepare_turn(self, session_id, text, command, configurable):
         if command == "message":
@@ -187,10 +206,16 @@ class DiscoveryGraph:
     def resume_interrupt(self, session_id: str, value: dict) -> TurnOutcome:
         if self._checkpointer is None:
             raise ValueError("這次搜尋邀請已失效。")
-        state = self.graph.invoke(
-            Command(resume=value),
-            {"configurable": {"thread_id": str(session_id)}},
-        )
+        try:
+            state = self.graph.invoke(
+                Command(resume=value),
+                {"configurable": {"thread_id": str(session_id)}},
+            )
+        except TurnCancelled:
+            self._abandon_cancelled(session_id)
+            raise
+        if self._turn_was_cancelled(session_id):
+            raise TurnCancelled()
         return self._outcome_from_invoke(session_id, state)
 
     def _invoke_config(self, session_id: str, configurable: dict | None):

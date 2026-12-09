@@ -33,6 +33,13 @@ services:
       PLATFORM_ORIGIN: ${PLATFORM_ORIGIN:-http://127.0.0.1:8766}
       PLATFORM_BIND: 0.0.0.0
       PLATFORM_PORT: 8766
+    command:
+      - /app/.venv/bin/uvicorn
+      - discovery.platform_asgi:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8766"
     ports:
       - "127.0.0.1:8766:8766"
     depends_on:

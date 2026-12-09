@@ -200,10 +200,10 @@ The browser HTML, CSS and JavaScript live in the root `frontend/` directory.
 
 ```sh
 uv run --locked --env-file .env python -m discovery.web
-uv run uvicorn discovery.web_asgi:app
+uv run uvicorn discovery.web_asgi:app --host 127.0.0.1 --port 8765
 ```
 
-`python -m discovery.web` (module `main`) still starts the Pilot process. The ASGI entry is `discovery.web_asgi:app`.
+`python -m discovery.web` listens through uvicorn. The ASGI app is `discovery.web_asgi:app`. Direct uvicorn reads `PILOT_PORT`, `DISCOVERY_PILOT_ORIGIN`, `DISCOVERY_PILOT_CODE`, `DISCOVERY_TRACE_DIR`, and `DISCOVERY_WEB_STRATEGY`.
 
 Streamable actions (`message`, `lookup`, `skip_lookup`, resume `confirm`, and platform explore equivalents) respond with `text/event-stream`. Other actions stay JSON.
 
@@ -452,9 +452,7 @@ exploration or RD rewrite requests at a time. A concurrent write to a busy
 session receives HTTP 409.
 
 The image health check requests `http://127.0.0.1:$PLATFORM_PORT/healthz`
-(default 8766) on the platform app, which also checks the database.
-`discovery.platform_web` still binds an extra listener on `PLATFORM_HEALTH_PORT`
-(default 8767) until the process entry switches to FastAPI. Keep 8767 unpublished.
-The public listener's `/healthz` can return HTTP 503 when its workers are
-occupied. The proxy's header and body read deadlines limit how long slow
-clients occupy public capacity.
+(default 8766) on the same platform app, which also checks the database.
+`python -m discovery.platform_web` and the image command both listen with
+uvicorn; there is no separate health port. The proxy's header and body read
+deadlines limit how long slow clients occupy public capacity.
