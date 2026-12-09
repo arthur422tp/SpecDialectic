@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -6,6 +7,20 @@ from fastapi.testclient import TestClient
 
 from discovery.asgi_security import SECURITY_HEADERS
 from discovery.web_asgi import create_pilot_app
+
+
+def _sse_events(body):
+    events = []
+    for block in body.split("\n\n"):
+        event, data = "message", None
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                event = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                data = json.loads(line.split(":", 1)[1].strip())
+        if data is not None:
+            events.append((event, data))
+    return events
 
 
 class PilotAsgiTests(unittest.TestCase):
@@ -52,6 +67,100 @@ class PilotAsgiTests(unittest.TestCase):
                     "/api/action", json={"action": "pause"}, headers={"Origin": "https://evil.example"},
                 )
                 self.assertEqual(denied.status_code, 403)
+
+    def test_message_returns_sse_done_view(self):
+        class Model:
+            def complete(self, prompt, raw):
+                if "Independently evaluate" in prompt:
+                    return '{"verdict":"continue","rationale":"Need more.","findings":[]}'
+                if "Follow the review" in prompt:
+                    return '{"mode":"ask","reply":"Hi","question":"Q?","target":null}'
+                return '{"operations":[]}'
+
+        with TemporaryDirectory() as directory:
+            app = create_pilot_app(
+                model=Model(),
+                trace_dir=Path(directory),
+                origin="http://testserver",
+                access_code=None,
+                lookup=None,
+                strategy="b",
+            )
+            with TestClient(app) as client:
+                headers = {"Origin": "http://testserver"}
+                started = client.post("/api/session", json={"mode": "quick"}, headers=headers)
+                self.assertEqual(started.status_code, 200)
+                with client.stream(
+                    "POST", "/api/action", json={"action": "message", "text": "hello"}, headers=headers,
+                ) as response:
+                    self.assertIn("text/event-stream", response.headers["content-type"])
+                    body = b"".join(response.iter_bytes()).decode()
+        events = _sse_events(body)
+        self.assertIn("event: done", body)
+        self.assertTrue(any(kind == "progress" for kind, _ in events))
+        self.assertEqual(events[-1][0], "done")
+        self.assertIn(events[-1][1]["status"], ("exploring", "awaiting_confirmation", "paused", "completed"))
+        self.assertIn("messages", events[-1][1])
+
+    def test_lookup_interrupt_sse_done_includes_offer(self):
+        class Model:
+            def complete(self, prompt, raw):
+                context = json.loads(raw)
+                if "Independently evaluate" in prompt:
+                    evidence = context["current_message"]["id"]
+                    return json.dumps({
+                        "verdict": "continue",
+                        "rationale": "Need docs.",
+                        "findings": [
+                            {
+                                "description": "The requester can name the audience.",
+                                "owner": "pm",
+                                "user_actionable": True,
+                                "decision_impact": "Who the first release is for.",
+                                "evidence_ids": [evidence],
+                                "item_ids": [],
+                                "suggested_mode": "clarify",
+                                "public_lookup": False,
+                            },
+                            {
+                                "description": "Public docs may change options.",
+                                "owner": "rd",
+                                "user_actionable": False,
+                                "decision_impact": "Provider options.",
+                                "evidence_ids": [evidence],
+                                "item_ids": [],
+                                "suggested_mode": None,
+                                "public_lookup": True,
+                            },
+                        ],
+                    })
+                if "Follow the review" in prompt:
+                    return '{"mode":"clarify","reply":"After lookup. Q?","question":"Q?","target":null}'
+                return '{"operations":[]}'
+
+        with TemporaryDirectory() as directory:
+            app = create_pilot_app(
+                model=Model(),
+                trace_dir=Path(directory),
+                origin="http://testserver",
+                access_code=None,
+                lookup=lambda: (),
+                strategy="br",
+            )
+            with TestClient(app) as client:
+                headers = {"Origin": "http://testserver"}
+                started = client.post("/api/session", json={"mode": "review"}, headers=headers)
+                self.assertEqual(started.status_code, 200)
+                with client.stream(
+                    "POST", "/api/action",
+                    json={"action": "message", "text": "Need public coverage?"},
+                    headers=headers,
+                ) as response:
+                    self.assertIn("text/event-stream", response.headers["content-type"])
+                    body = b"".join(response.iter_bytes()).decode()
+        done = _sse_events(body)[-1]
+        self.assertEqual(done[0], "done")
+        self.assertIsNotNone(done[1]["lookup_offer"])
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""FastAPI pilot. This task returns JSON for every action; SSE comes later."""
+"""FastAPI pilot. Streamable actions return SSE; everything else stays JSON."""
 
 import asyncio
 import hmac
@@ -8,18 +8,21 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.responses import StreamingResponse
 from starlette.responses import JSONResponse, Response
 
 from .asgi_security import SECURITY_HEADERS, origin_matches, pilot_session_cookie
 from .errors import UserInputError
 from .model_setup import environment_model
 from .public_lookup import startup_lookup
+from .sse import is_streamable_action, iterate_sse
 from .web import (
     ASSET_ROUTES,
     ASSETS,
     MAX_BODY_BYTES,
     POST_ROUTES,
     PilotRuntime,
+    action_stream_sink,
     pilot_cookie_token,
 )
 
@@ -49,6 +52,40 @@ def _parse_body(raw, content_type):
     if not isinstance(data, dict):
         raise UserInputError("請確認訊息格式。")
     return data
+
+
+def _streamable_body(raw, content_type):
+    if not _json_content_type(content_type):
+        return False
+    try:
+        data = json.loads(raw)
+    except (ValueError, UnicodeError):
+        return False
+    action = data.get("action") if isinstance(data, dict) else None
+    return isinstance(action, str) and is_streamable_action(action)
+
+
+def _pilot_action_events(session, data):
+    def worker(emit):
+        def sink(kind, payload):
+            if kind in ("progress", "token") and isinstance(payload, dict):
+                emit(kind, payload)
+
+        token = action_stream_sink.set(sink)
+        try:
+            with session.lock:
+                view = session.apply(data)
+            emit("done", view)
+        except UserInputError as error:
+            emit("error", {"error": str(error)})
+        except (ValueError, TypeError, KeyError):
+            emit("error", {"error": "資料格式有誤。"})
+        except Exception:
+            emit("error", {"error": "目前無法完成這一步。"})
+        finally:
+            action_stream_sink.reset(token)
+
+    return iterate_sse(worker)
 
 
 def pilot_get(runtime, path, token):
@@ -147,11 +184,29 @@ def create_pilot_app(*, model, trace_dir, origin, access_code, lookup, strategy)
     @app.post("/api/action")
     @app.post("/api/rd")
     async def post_pilot(request: Request):
-        # JSON only until the SSE task. Sync session work stays off the event loop.
+        # Sync session work stays off the event loop. Streamable actions push
+        # progress from that worker via stream_turn, then a done view.
         raw = await request.body()
+        path = request.url.path
+        content_type = request.headers.get("content-type")
+        origin = request.headers.get("origin")
+        token = token_of(request)
+        if path == "/api/action" and _streamable_body(raw, content_type):
+            if not origin_matches(origin, runtime.origin):
+                return _json(403, {"error": "請使用測試系統提供的網址。"})
+            try:
+                data = _parse_body(raw, content_type)
+            except (ValueError, RecursionError, UserInputError):
+                return _json(400, {"error": "請確認訊息長度與格式。"})
+            session = await asyncio.to_thread(runtime.load_session, token)
+            if session is None:
+                return _json(401, {"error": "測試場次已失效，請重新整理頁面。"})
+            return StreamingResponse(
+                _pilot_action_events(session, data),
+                media_type="text/event-stream",
+            )
         return await asyncio.to_thread(
-            pilot_post, runtime, request.url.path, raw,
-            request.headers.get("content-type"), request.headers.get("origin"), token_of(request),
+            pilot_post, runtime, path, raw, content_type, origin, token,
         )
 
     @app.api_route("/{full_path:path}", methods=["GET", "POST"])

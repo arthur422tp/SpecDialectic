@@ -4,6 +4,7 @@ import argparse
 import hmac
 import json
 import os
+from contextvars import ContextVar
 from dataclasses import asdict
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -37,6 +38,8 @@ MAX_BODY_BYTES = 24_000
 MAX_SESSIONS = 20
 SESSION_IDLE_SECONDS = 24 * 60 * 60
 POST_ROUTES = ("/api/session", "/api/action", "/api/rd")
+# Set only on the worker thread that is streaming a turn. Absent for JSON actions.
+action_stream_sink: ContextVar = ContextVar("action_stream_sink", default=None)
 
 
 def pilot_cookie_token(header):
@@ -151,6 +154,16 @@ class PilotSession:
                 extra = dict(kwargs.get("configurable") or {})
                 extra["retrieve"] = retrieve
                 kwargs["configurable"] = extra
+            sink = action_stream_sink.get()
+            if sink is not None and kwargs.get("command", "message") == "message":
+                text = args[1] if len(args) > 1 else None
+                outcome = None
+                for kind, payload in self.graph.stream_turn(self.id, text, **kwargs):
+                    if kind == "done":
+                        outcome = payload
+                    elif kind in ("progress", "token") and isinstance(payload, dict):
+                        sink(kind, payload)
+                return outcome
             return self.graph.turn(*args, **kwargs)
 
         before = self.graph.export_snapshot(self.id)
