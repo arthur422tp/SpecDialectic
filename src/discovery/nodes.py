@@ -30,6 +30,16 @@ from .state import (
 EXPECTED_FAILURES = (OSError, ValueError, TypeError)
 
 
+def emit_stage(stage: str) -> None:
+    """Best-effort custom progress ping. No-op outside a streaming run."""
+    try:
+        from langgraph.config import get_stream_writer
+
+        get_stream_writer()({"stage": stage})
+    except Exception:
+        return
+
+
 def _published_attempts(model) -> dict:
     """State update published by ``model_step`` (new attempts only)."""
     get_update = getattr(model, "get_attempt_updates", None)
@@ -154,6 +164,7 @@ def validate_patch(
 def review_discovery(
     state: DiscoveryGraphState, review: Callable[[DiscoveryGraphState], Review]
 ) -> DiscoveryGraphState:
+    emit_stage("review")
     try:
         result = review(state)
         if (
@@ -253,6 +264,7 @@ def repair_recording_gaps(
 def plan_and_reply(
     state: DiscoveryGraphState, plan: Callable[[DiscoveryGraphState], Action]
 ) -> DiscoveryGraphState:
+    emit_stage("plan")
     try:
         action = plan(state)
         check_reviewed_action(action, state["review"], state["preview"])

@@ -1,6 +1,6 @@
 """Compile B and B+R per-turn graphs (one run per turn; optional checkpointer; turn-local interrupt gates; confirm falls back to DiscoveryGraph.confirm if no checkpoint)."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from functools import partial
 from uuid import uuid4
@@ -27,6 +27,29 @@ from .state import (
     TurnOutcome,
 )
 from .validation import validate_domain_patch
+
+# Node names from graph.stream(updates) mapped to progress stage labels.
+_PROGRESS_STAGES = {
+    "load_context": "load",
+    "reset_turn": "reset",
+    "retrieve_knowledge": "retrieve",
+    "extract_patch": "extract",
+    "propose_direct": "propose",
+    "chat_reply": "chat",
+    "validate_patch": "validate",
+    "run_review_graph": "review",
+    "plan_and_reply": "plan",
+    "compose_confirmation": "plan",
+    "explain_blockers": "block",
+    "lookup_gate": "lookup",
+    "lookup_public_information": "lookup",
+    "pause": "pause",
+    "fallback": "fallback",
+    "commit_turn": "commit",
+    "render_response": "render",
+    "confirm_gate": "confirm",
+    "apply_confirm_decision": "confirm",
+}
 
 
 class DiscoveryGraph:
@@ -57,6 +80,63 @@ class DiscoveryGraph:
         command: TurnCommand = "message",
         configurable: dict | None = None,
     ) -> TurnOutcome:
+        payload, config = self._prepare_turn(session_id, text, command, configurable)
+        state = self.graph.invoke(payload, config)
+        return self._outcome_from_invoke(session_id, state)
+
+    def stream_turn(
+        self,
+        session_id: str,
+        text: str | None = None,
+        *,
+        command: TurnCommand = "message",
+        configurable: dict | None = None,
+    ) -> Iterator[tuple[str, object]]:
+        """Yield ("progress", {"stage"}) events, then ("done", TurnOutcome).
+
+        Streams with stream_mode=["updates", "custom"]. graph.stream is synchronous.
+        Async ASGI routes must not iterate this on the event loop; consume it from
+        a worker thread (asyncio.to_thread) and push events back. Plan tokens are
+        not emitted here.
+        """
+        payload, config = self._prepare_turn(session_id, text, command, configurable)
+        outcome = None
+        interrupted = False
+        for mode, data in self.graph.stream(
+            payload, config, stream_mode=["updates", "custom"],
+        ):
+            if mode == "custom":
+                stage = data.get("stage") if isinstance(data, dict) else None
+                if isinstance(stage, str) and stage:
+                    yield ("progress", {"stage": stage})
+                continue
+            if mode != "updates" or not isinstance(data, dict):
+                continue
+            if "__interrupt__" in data:
+                interrupted = True
+            for node, update in data.items():
+                if node == "__interrupt__":
+                    continue
+                yield ("progress", {"stage": _PROGRESS_STAGES.get(node, node)})
+                if isinstance(update, dict) and update.get("committed_outcome") is not None:
+                    outcome = update["committed_outcome"]
+        if outcome is None and self._checkpointer is not None:
+            snapshot = self.graph.get_state(
+                {"configurable": {"thread_id": str(session_id)}}
+            )
+            values = snapshot.values or {}
+            if values.get("committed_outcome") is not None and not snapshot.interrupts:
+                outcome = values["committed_outcome"]
+            elif snapshot.interrupts:
+                interrupted = True
+        if outcome is None:
+            outcome = self._outcome_from_invoke(
+                session_id,
+                {"__interrupt__": True} if interrupted else {},
+            )
+        yield ("done", outcome)
+
+    def _prepare_turn(self, session_id, text, command, configurable):
         if command == "message":
             if text is None or not text.strip():
                 raise ValueError("A message turn requires text")
@@ -97,8 +177,7 @@ class DiscoveryGraph:
             and pending_interrupts(self.graph, session_id)
         ):
             abandon_pending_thread(self._checkpointer, session_id)
-        state = self.graph.invoke(payload, self._invoke_config(session_id, configurable))
-        return self._outcome_from_invoke(session_id, state)
+        return payload, self._invoke_config(session_id, configurable)
 
     def resume_interrupt(self, session_id: str, value: dict) -> TurnOutcome:
         if self._checkpointer is None:
@@ -343,6 +422,7 @@ def _incremental_review_update(before: DiscoveryGraphState, after: DiscoveryGrap
 
 def _review_graph_node(compiled):
     def run_review_graph(state: DiscoveryGraphState) -> dict:
+        nodes.emit_stage("review")
         child_state = dict(state)
         child_state["model_attempts"] = list(state.get("model_attempts") or ())
         return _incremental_review_update(state, compiled.invoke(child_state))
