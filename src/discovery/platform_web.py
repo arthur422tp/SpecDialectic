@@ -61,9 +61,11 @@ def restore_state(row):
     return SESSION.validate_python(row["state"]) if row["state"] is not None else Session()
 
 
-class PlatformServer(BoundedHTTPServer):
+class PlatformRuntime:
+    """Shared platform state for the stdlib server and the FastAPI app."""
+
     def __init__(
-        self, address, *, origin, model, lookup=None, strategy="b",
+        self, *, origin, model, lookup=None, strategy="b",
         trusted_proxy=None, setup_token=None, checkpointer=None,
     ):
         if strategy not in ("b", "br"):
@@ -81,8 +83,6 @@ class PlatformServer(BoundedHTTPServer):
         self._session_graph_locks_guard = Lock()
         self.setup_token = setup_token
         self.rd_graph = build_rd_reply_graph(self.complete)
-        super().__init__(address, PlatformHandler)
-
 
     def complete(self, *args):
         if self.model is None:
@@ -106,6 +106,12 @@ class PlatformServer(BoundedHTTPServer):
                 lock = RLock()
                 self.session_graph_locks[key] = lock
             return lock
+
+
+class PlatformServer(PlatformRuntime, BoundedHTTPServer):
+    def __init__(self, address, **kwargs):
+        PlatformRuntime.__init__(self, **kwargs)
+        BoundedHTTPServer.__init__(self, address, PlatformHandler)
 
 
 class HealthHandler(PilotHandler):
