@@ -38,7 +38,10 @@ from .rd_review import Handoff, build_rd_reply_graph, review_text
 from .session_persistence import (
     STATE_SCHEMA_VERSION,
     UnsupportedStateSchema,
+    fetch_message_rows,
     hydrate_session,
+    insert_messages,
+    new_messages,
     require_state_schema,
     session_state_for_persist,
 )
@@ -65,6 +68,10 @@ def restore_state(row, message_rows=()):
     # Ignore any residual jsonb messages; table rows win.
     session = replace(session, snapshot=replace(session.snapshot, messages=()))
     return hydrate_session(session, message_rows)
+
+
+def load_session(db, row):
+    return restore_state(row, fetch_message_rows(db, row["id"]))
 
 
 class PlatformRuntime:
@@ -552,7 +559,7 @@ class PlatformHandler(HealthHandler):
         if action in ("wiki_view", "wiki_download", "wiki_save"):
             if (user == row["rd_id"] and not handoff) or action == "wiki_save":
                 return 403, {"error": "這份 Session Wiki 尚不可讀取或編輯。"}, {}
-            state = restore_state(row)
+            state = load_session(db, row)
             snapshot = state.snapshot
             if user == row["rd_id"]:
                 submitted = self.materialize_handoff(handoff)
@@ -599,7 +606,7 @@ class PlatformHandler(HealthHandler):
         try:
             pilot = PilotSession(graph, io.StringIO(), strategy=strategy)
             pilot.id = key
-            restored = restore_state(row)
+            restored = load_session(db, row)
             if action == "explore" and self.server.checkpointer is not None:
                 discard_stale_thread(
                     self.server.checkpointer,
@@ -633,15 +640,26 @@ class PlatformHandler(HealthHandler):
                     changed = tuple(item for item in after.items if item not in before.items)
                     self.record_wiki(db, session_id, after.revision, "draft",
                                      render_draft(replace(after, items=changed)))
+                before_messages = before.messages
+                after_session = graph.export_session(pilot.id)
+                after_messages = after_session.snapshot.messages
                 expected = row["state_version"]
                 updated = db.execute(
-                    "UPDATE discovery_sessions SET state = %s, state_version = %s, updated_at = now() WHERE id = %s AND state_version = %s",
-                    (Jsonb(SESSION.dump_python(graph.export_session(pilot.id), mode="json")),
-                     expected + 1, session_id, expected),
+                    """UPDATE discovery_sessions
+                       SET state = %s, state_version = %s, state_schema_version = %s, updated_at = now()
+                       WHERE id = %s AND state_version = %s""",
+                    (
+                        Jsonb(session_state_for_persist(after_session)),
+                        expected + 1,
+                        STATE_SCHEMA_VERSION,
+                        session_id,
+                        expected,
+                    ),
                 )
                 if getattr(updated, "rowcount", None) == 0:
                     db.rollback()
                     return 409, {"error": "場次正在處理另一個操作，請稍後再試。"}, {}
+                insert_messages(db, session_id, new_messages(before_messages, after_messages))
                 if command.get("action") == "review_decision":
                     db.execute("UPDATE handoffs SET decision = %s WHERE session_id = %s",
                                (pilot.handoff.decision, session_id))

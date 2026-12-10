@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 
+from psycopg.types.json import Jsonb
 from pydantic import TypeAdapter
 
 from .public_lookup import PublicSource
@@ -65,3 +66,34 @@ def session_state_for_persist(session: Session) -> dict:
 def new_messages(before: tuple[Message, ...], after: tuple[Message, ...]) -> tuple[Message, ...]:
     seen = {message.id for message in before}
     return tuple(message for message in after if message.id not in seen)
+
+
+def fetch_message_rows(db, session_id):
+    result = db.execute(
+        """SELECT id, role, text, turn_id, sequence, is_control, public_sources
+           FROM discovery_messages WHERE session_id = %s ORDER BY sequence""",
+        (session_id,),
+    )
+    return list(result.fetchall())
+
+
+def insert_messages(db, session_id, messages: tuple[Message, ...]) -> None:
+    for message in messages:
+        db.execute(
+            """INSERT INTO discovery_messages
+               (session_id, id, role, text, turn_id, sequence, is_control, public_sources)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+            (
+                session_id,
+                message.id,
+                message.role,
+                message.text,
+                message.turn_id,
+                message.sequence,
+                message.is_control,
+                Jsonb([
+                    {"title": s.title, "url": s.url, "excerpt": s.excerpt}
+                    for s in message.public_sources
+                ]),
+            ),
+        )
