@@ -46,8 +46,25 @@ class PlatformPostgresTests(unittest.TestCase):
                 close_pool()
                 admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(database)))
 
+    def assert_messages_table_ready(self):
+        with connect() as db:
+            cols = {
+                row["column_name"]
+                for row in db.execute(
+                    """SELECT column_name FROM information_schema.columns
+                       WHERE table_name = 'discovery_sessions'"""
+                )
+            }
+            self.assertIn("state_schema_version", cols)
+            exists = db.execute(
+                """SELECT 1 FROM information_schema.tables
+                   WHERE table_name = 'discovery_messages'"""
+            ).fetchone()
+            self.assertIsNotNone(exists)
+
     def exercise_platform(self):
         migrate()
+        self.assert_messages_table_ready()
         migrate()
         password = "test-only-password"
         create_workspace("Workspace")
