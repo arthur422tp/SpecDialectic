@@ -45,3 +45,6 @@ WHERE state IS NOT NULL
   AND state ? 'snapshot';
 
 UPDATE discovery_sessions SET state_schema_version = 2;
+
+ALTER TABLE discovery_sessions
+    ALTER COLUMN state_schema_version SET DEFAULT 2;

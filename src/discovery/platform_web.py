@@ -455,14 +455,25 @@ class PlatformHandler(HealthHandler):
         project = UUID(str(data.get("project_id")))
         session_id = uuid4()
         inserted = db.execute(
-            """INSERT INTO discovery_sessions (id, project_id, requester_id, rd_id, title, strategy)
-               SELECT %s, m.project_id, %s, m.account_id, %s, %s
+            """INSERT INTO discovery_sessions (
+                 id, project_id, requester_id, rd_id, title, strategy, state_schema_version
+               )
+               SELECT %s, m.project_id, %s, m.account_id, %s, %s, %s
                FROM project_members m JOIN accounts a ON a.id = m.account_id
                WHERE m.project_id = %s AND a.email = %s AND m.account_id <> %s AND EXISTS (
                  SELECT 1 FROM project_members own WHERE own.project_id = m.project_id AND own.account_id = %s
                ) RETURNING id""",
-            (session_id, user, review_text(data.get("title")), session_strategy(data, self.server.strategy), project,
-             review_text(data.get("rd_email")).lower(), user, user),
+            (
+                session_id,
+                user,
+                review_text(data.get("title")),
+                session_strategy(data, self.server.strategy),
+                STATE_SCHEMA_VERSION,
+                project,
+                review_text(data.get("rd_email")).lower(),
+                user,
+                user,
+            ),
         ).fetchone()
         if not inserted:
             raise UserInputError("請選擇你所屬的專案與另一位專案成員。")

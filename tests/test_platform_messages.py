@@ -1,10 +1,15 @@
 """Platform message load/commit wiring."""
 
 import unittest
+from pathlib import Path
 from uuid import uuid4
 
 from discovery.session_persistence import STATE_SCHEMA_VERSION
 from discovery.state import Message
+
+MIGRATION_008 = (
+    Path(__file__).resolve().parents[1] / "migrations" / "008_messages_and_schema_version.sql"
+)
 
 
 class FakeResult:
@@ -39,6 +44,53 @@ class FakeDb:
 
     def rollback(self):
         self.rolled_back = True
+
+
+class Migration008InvariantTests(unittest.TestCase):
+    def test_migration_sets_state_schema_default_to_current_version(self):
+        sql = MIGRATION_008.read_text(encoding="utf-8")
+        self.assertIn("ALTER COLUMN state_schema_version SET DEFAULT 2", sql)
+
+
+class CreateSessionSchemaVersionTests(unittest.TestCase):
+    def test_create_session_insert_includes_schema_version(self):
+        from discovery.platform_web import PlatformHandler, PlatformServer
+
+        class SessionInsertDb:
+            def __init__(self):
+                self.statements = []
+                self.params = []
+
+            def execute(self, sql, params=None):
+                self.statements.append(sql)
+                self.params.append(params)
+                if "INSERT INTO discovery_sessions" in sql:
+                    return FakeResult(rows=[{"id": uuid4()}])
+                return FakeResult()
+
+        user = uuid4()
+        db = SessionInsertDb()
+        handler = PlatformHandler.__new__(PlatformHandler)
+        handler.server = PlatformServer(
+            ("127.0.0.1", 0), origin="http://127.0.0.1:9", model=object(), strategy="b",
+        )
+        handler.create_session(
+            db,
+            user,
+            {
+                "project_id": str(uuid4()),
+                "title": "Orders",
+                "rd_email": "rd@test.invalid",
+                "mode": "review",
+            },
+        )
+
+        insert_sql = next(s for s in db.statements if "INSERT INTO discovery_sessions" in s)
+        self.assertIn("state_schema_version", insert_sql)
+        insert_params = next(
+            p for s, p in zip(db.statements, db.params) if "INSERT INTO discovery_sessions" in s
+        )
+        self.assertIn(STATE_SCHEMA_VERSION, insert_params)
 
 
 class LoadSessionTests(unittest.TestCase):

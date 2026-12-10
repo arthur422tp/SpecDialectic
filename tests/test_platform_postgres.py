@@ -56,6 +56,13 @@ class PlatformPostgresTests(unittest.TestCase):
                 )
             }
             self.assertIn("state_schema_version", cols)
+            default_row = db.execute(
+                """SELECT column_default FROM information_schema.columns
+                   WHERE table_schema = 'public' AND table_name = 'discovery_sessions'
+                     AND column_name = 'state_schema_version'"""
+            ).fetchone()
+            self.assertIsNotNone(default_row)
+            self.assertRegex(default_row["column_default"] or "", r"\b2\b")
             exists = db.execute(
                 """SELECT 1 FROM information_schema.tables
                    WHERE table_name = 'discovery_messages'"""
