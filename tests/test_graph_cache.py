@@ -115,7 +115,7 @@ class ServerGraphCacheTests(unittest.TestCase):
             user = uuid4()
             row = {
                 "id": uuid4(), "strategy": "b", "rd_id": uuid4(), "project_id": uuid4(),
-                "state_version": 1, "state": None, "title": "t",
+                "state_version": 1, "state_schema_version": 2, "state": None, "title": "t",
             }
 
             class DB:
@@ -124,6 +124,9 @@ class ServerGraphCacheTests(unittest.TestCase):
 
                 def fetchone(self):
                     return None
+
+                def fetchall(self):
+                    return []
 
             db = DB()
             handler.session_action(db, row, user, "view", {})
@@ -148,7 +151,7 @@ class ServerGraphCacheTests(unittest.TestCase):
             user = uuid4()
             row = {
                 "id": uuid4(), "strategy": "b", "rd_id": uuid4(), "project_id": uuid4(),
-                "state_version": 1, "state": None, "title": "t",
+                "state_version": 1, "state_schema_version": 2, "state": None, "title": "t",
             }
 
             class DB:
@@ -178,7 +181,7 @@ class ServerGraphCacheTests(unittest.TestCase):
 
         class DB:
             def execute(self, sql, params=None, **_kwargs):
-                if isinstance(sql, str) and sql.startswith("UPDATE discovery_sessions SET state"):
+                if isinstance(sql, str) and "UPDATE discovery_sessions" in sql and "SET state" in sql:
                     payload = params[0]
                     written["state"] = getattr(payload, "obj", payload)
                 return self
@@ -210,7 +213,7 @@ class ServerGraphCacheTests(unittest.TestCase):
             user = uuid4()
             row = {
                 "id": session_id, "strategy": "b", "rd_id": uuid4(), "project_id": uuid4(),
-                "state_version": 1, "state": None, "title": "t",
+                "state_version": 1, "state_schema_version": 2, "state": None, "title": "t",
             }
             graph = server.graph_for("b")
             original_restore = graph.restore_session

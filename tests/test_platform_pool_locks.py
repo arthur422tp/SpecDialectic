@@ -69,7 +69,7 @@ class ExploreCasTests(unittest.TestCase):
         session_id = uuid4()
         row = {
             "id": session_id, "strategy": "b", "rd_id": uuid4(), "project_id": uuid4(),
-            "requester_id": user, "state_version": 1,
+            "requester_id": user, "state_version": 1, "state_schema_version": 2,
             "state": None, "title": "t",
         }
         db = _DB(row, user, conflict=conflict, advisory_busy=advisory_busy)
@@ -119,7 +119,9 @@ class ExploreCasTests(unittest.TestCase):
         self.assertIn("WHERE id = %s AND state_version = %s", update)
         params = next(params for sql, params in zip(db.statements, db.params) if "UPDATE discovery_sessions" in sql)
         self.assertEqual(params[1], 2)
-        self.assertEqual(params[3], 1)
+        self.assertEqual(params[2], 2)
+        self.assertEqual(params[4], 1)
+        self.assertIn("state_schema_version", update)
 
     def test_explore_advisory_conflict_returns_409_before_model_call(self):
         called = []
@@ -143,8 +145,13 @@ class ExploreCasTests(unittest.TestCase):
         self.assertTrue(locked)
         self.assertIn("discovery_sessions", locked[0])
 
+    def test_restore_state_requires_schema_version(self):
+        from discovery.session_persistence import UnsupportedStateSchema
+        with self.assertRaises(UnsupportedStateSchema):
+            restore_state({"state_version": 2, "state": None})  # missing state_schema_version
+
     def test_incremented_state_version_still_restores(self):
-        session = restore_state({"state_version": 2, "state": None})
+        session = restore_state({"state_version": 2, "state_schema_version": 2, "state": None})
         self.assertEqual(session.snapshot.revision, 0)
 
 

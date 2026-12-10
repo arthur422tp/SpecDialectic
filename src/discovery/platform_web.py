@@ -35,6 +35,16 @@ from .platform_db import (
 )
 from .public_lookup import startup_lookup
 from .rd_review import Handoff, build_rd_reply_graph, review_text
+from .session_persistence import (
+    STATE_SCHEMA_VERSION,
+    UnsupportedStateSchema,
+    fetch_message_rows,
+    hydrate_session,
+    insert_messages,
+    new_messages,
+    require_state_schema,
+    session_state_for_persist,
+)
 from .settings_crypto import decrypt_model_settings, encrypt_model_settings
 from .state import Session
 from .transport import turn_deadline
@@ -49,16 +59,25 @@ from .web import (
 from .wiki import daily_wiki, okf_bundle, session_wiki
 
 SESSION = TypeAdapter(Session)
-SESSION_VERSION = 1
 DUMMY_PASSWORD_HASH = password_hash(secrets.token_hex(32))
 
 
-def restore_state(row):
-    # state_version is the optimistic write counter. SESSION_VERSION is the oldest blob we can read.
-    version = row["state_version"]
-    if type(version) is not int or version < SESSION_VERSION:
-        raise ValueError("Unsupported persisted session version")
-    return SESSION.validate_python(row["state"]) if row["state"] is not None else Session()
+def restore_state(row, message_rows=()):
+    require_state_schema(row)
+    session = SESSION.validate_python(row["state"]) if row["state"] is not None else Session()
+    # Ignore any residual jsonb messages; table rows win.
+    session = replace(session, snapshot=replace(session.snapshot, messages=()))
+    return hydrate_session(session, message_rows)
+
+
+def load_session(db, row):
+    return restore_state(row, fetch_message_rows(db, row["id"]))
+
+
+def map_persistence_error(error):
+    if isinstance(error, UnsupportedStateSchema):
+        return 400, {"error": error.user_message}
+    raise error
 
 
 class PlatformRuntime:
@@ -269,6 +288,9 @@ class PlatformHandler(HealthHandler):
                 self.send_json(status, payload, **headers)
         except UserInputError as error:
             self.send_json(400, {"error": str(error)})
+        except UnsupportedStateSchema as error:
+            status, payload = map_persistence_error(error)
+            self.send_json(status, payload)
         except (ValueError, TypeError, KeyError):
             self.send_json(400, {"error": "資料格式有誤。"})
         except psycopg.errors.LockNotAvailable:
@@ -433,14 +455,25 @@ class PlatformHandler(HealthHandler):
         project = UUID(str(data.get("project_id")))
         session_id = uuid4()
         inserted = db.execute(
-            """INSERT INTO discovery_sessions (id, project_id, requester_id, rd_id, title, strategy)
-               SELECT %s, m.project_id, %s, m.account_id, %s, %s
+            """INSERT INTO discovery_sessions (
+                 id, project_id, requester_id, rd_id, title, strategy, state_schema_version
+               )
+               SELECT %s, m.project_id, %s, m.account_id, %s, %s, %s
                FROM project_members m JOIN accounts a ON a.id = m.account_id
                WHERE m.project_id = %s AND a.email = %s AND m.account_id <> %s AND EXISTS (
                  SELECT 1 FROM project_members own WHERE own.project_id = m.project_id AND own.account_id = %s
                ) RETURNING id""",
-            (session_id, user, review_text(data.get("title")), session_strategy(data, self.server.strategy), project,
-             review_text(data.get("rd_email")).lower(), user, user),
+            (
+                session_id,
+                user,
+                review_text(data.get("title")),
+                session_strategy(data, self.server.strategy),
+                STATE_SCHEMA_VERSION,
+                project,
+                review_text(data.get("rd_email")).lower(),
+                user,
+                user,
+            ),
         ).fetchone()
         if not inserted:
             raise UserInputError("請選擇你所屬的專案與另一位專案成員。")
@@ -546,7 +579,7 @@ class PlatformHandler(HealthHandler):
         if action in ("wiki_view", "wiki_download", "wiki_save"):
             if (user == row["rd_id"] and not handoff) or action == "wiki_save":
                 return 403, {"error": "這份 Session Wiki 尚不可讀取或編輯。"}, {}
-            state = restore_state(row)
+            state = load_session(db, row)
             snapshot = state.snapshot
             if user == row["rd_id"]:
                 submitted = self.materialize_handoff(handoff)
@@ -593,7 +626,7 @@ class PlatformHandler(HealthHandler):
         try:
             pilot = PilotSession(graph, io.StringIO(), strategy=strategy)
             pilot.id = key
-            restored = restore_state(row)
+            restored = load_session(db, row)
             if action == "explore" and self.server.checkpointer is not None:
                 discard_stale_thread(
                     self.server.checkpointer,
@@ -627,15 +660,26 @@ class PlatformHandler(HealthHandler):
                     changed = tuple(item for item in after.items if item not in before.items)
                     self.record_wiki(db, session_id, after.revision, "draft",
                                      render_draft(replace(after, items=changed)))
+                before_messages = before.messages
+                after_session = graph.export_session(pilot.id)
+                after_messages = after_session.snapshot.messages
                 expected = row["state_version"]
                 updated = db.execute(
-                    "UPDATE discovery_sessions SET state = %s, state_version = %s, updated_at = now() WHERE id = %s AND state_version = %s",
-                    (Jsonb(SESSION.dump_python(graph.export_session(pilot.id), mode="json")),
-                     expected + 1, session_id, expected),
+                    """UPDATE discovery_sessions
+                       SET state = %s, state_version = %s, state_schema_version = %s, updated_at = now()
+                       WHERE id = %s AND state_version = %s""",
+                    (
+                        Jsonb(session_state_for_persist(after_session)),
+                        expected + 1,
+                        STATE_SCHEMA_VERSION,
+                        session_id,
+                        expected,
+                    ),
                 )
                 if getattr(updated, "rowcount", None) == 0:
                     db.rollback()
                     return 409, {"error": "場次正在處理另一個操作，請稍後再試。"}, {}
+                insert_messages(db, session_id, new_messages(before_messages, after_messages))
                 if command.get("action") == "review_decision":
                     db.execute("UPDATE handoffs SET decision = %s WHERE session_id = %s",
                                (pilot.handoff.decision, session_id))

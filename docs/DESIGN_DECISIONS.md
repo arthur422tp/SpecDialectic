@@ -39,6 +39,7 @@
 | DD-028 | Session, Project and workspace-wide Wiki | boundaries defined now; Wiki schema and retrieval follow the first use case — ROADMAP §3.1 |
 | DD-029 | Turn-local interrupt ≠ long-running session run; checkpoint is execution-only | accepted — phase 3; ARCHITECTURE §2 |
 | DD-030 | SSE transport ≠ business commit; authoritative view is `done` / JSON response | accepted — phase 4; ARCHITECTURE §2, §5 |
+| DD-031 | Committed conversation rows authoritative in `discovery_messages`; `state_schema_version` separate from CAS `state_version` | accepted — ARCHITECTURE §6.1; DEVELOPMENT platform persistence |
 
 ## 2. Open decisions
 

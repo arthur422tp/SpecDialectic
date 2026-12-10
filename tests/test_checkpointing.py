@@ -179,6 +179,7 @@ class CheckpointingTests(unittest.TestCase):
             "rd_id": uuid4(),
             "project_id": uuid4(),
             "state_version": 1,
+            "state_schema_version": 2,
             "state": SESSION.dump_python(
                 Session(snapshot=Snapshot(revision=3)),
                 mode="json",

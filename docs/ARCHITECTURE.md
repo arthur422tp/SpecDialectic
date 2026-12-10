@@ -232,14 +232,18 @@ owns login sessions and authorization. It derives capabilities from workspace
 and project membership and the assignment on the handoff. The same user may
 have different capabilities in different projects.
 
-Persist workspace, project and discovery session ownership, committed messages
-and draft state, immutable submitted revisions, the assigned RD reviewer, the
-RD's original notes and published reply, and the requester's disposition. Each
-submitted revision binds the source session, draft revision, requester and
-submission time. RD drafting reads that snapshot and leaves publication to
-the assigned RD. Requester disposition references the published reply. These
-business records allow restart recovery while the graphs continue to run as
-bounded invocations.
+Persist workspace, project and discovery session ownership, committed
+conversation rows, draft state, immutable submitted revisions, the assigned RD
+reviewer, the RD's original notes and published reply, and the requester's
+disposition. On the platform, committed conversation messages are stored in
+`discovery_messages` (append-only). `discovery_sessions.state` holds the rest
+of the `Session` jsonb without embedding the message list; loads join the slim
+state row with ordered message rows and hydrate into `Snapshot.messages` for
+graph, export and views. Each submitted revision binds the source session,
+draft revision, requester and submission time. RD drafting reads that snapshot
+and leaves publication to the assigned RD. Requester disposition references the
+published reply. These business records allow restart recovery while the graphs
+continue to run as bounded invocations.
 
 The Session Wiki projects committed state and the RD response. The assigned RD
 receives the submitted version. Project and workspace rules use separate relational
