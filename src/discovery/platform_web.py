@@ -74,6 +74,12 @@ def load_session(db, row):
     return restore_state(row, fetch_message_rows(db, row["id"]))
 
 
+def map_persistence_error(error):
+    if isinstance(error, UnsupportedStateSchema):
+        return 400, {"error": error.user_message}
+    raise error
+
+
 class PlatformRuntime:
     """Shared platform state for the stdlib server and the FastAPI app."""
 
@@ -282,6 +288,9 @@ class PlatformHandler(HealthHandler):
                 self.send_json(status, payload, **headers)
         except UserInputError as error:
             self.send_json(400, {"error": str(error)})
+        except UnsupportedStateSchema as error:
+            status, payload = map_persistence_error(error)
+            self.send_json(status, payload)
         except (ValueError, TypeError, KeyError):
             self.send_json(400, {"error": "資料格式有誤。"})
         except psycopg.errors.LockNotAvailable:

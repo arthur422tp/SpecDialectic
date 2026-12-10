@@ -142,3 +142,15 @@ class CasSchemaVersionTests(unittest.TestCase):
         self.assertEqual(status, 409)
         self.assertTrue(db.rolled_back)
         self.assertFalse(any("INSERT INTO discovery_messages" in sql for sql in db.statements))
+
+
+class SchemaErrorMappingTests(unittest.TestCase):
+    def test_unsupported_schema_uses_user_message(self):
+        from discovery.session_persistence import UnsupportedStateSchema
+        from discovery.platform_web import map_persistence_error
+
+        status, body = map_persistence_error(
+            UnsupportedStateSchema("too_new", "場次資料版本過新，請升級應用程式。")
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"], "場次資料版本過新，請升級應用程式。")
