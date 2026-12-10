@@ -5,7 +5,7 @@
 - **Status:** Proposed — experiment-first architecture
 - **Date:** 2026-12-03
 - **Scope:** P0a only; supersedes v0.4.2
-- **Authority:** [SPEC.md](./SPEC.md) v0.4.3; domain contracts in [DOMAIN_MODEL.md](./DOMAIN_MODEL.md), decision policy in [QUESTION_PLANNER.md](./QUESTION_PLANNER.md), experiment protocol in [EVALUATION.md](./EVALUATION.md).
+- **Authority:** [SPEC.md](./SPEC.md) v0.4.3; domain contracts in [DOMAIN_MODEL.md](./DOMAIN_MODEL.md), decision policy in [QUESTION_PLANNER.md](./internal/QUESTION_PLANNER.md), experiment protocol in [EVALUATION.md](./internal/EVALUATION.md).
 
 ## 0. Architecture decisions
 
@@ -17,7 +17,7 @@
 | Normal completion only after convergence recommendation and user confirmation | accepted for B+R |
 | Per-operation validation, explicit source and human adoption, deterministic saved-state renderer | accepted |
 | C filtering and D optional single-turn Turn Critic | experimental M3 |
-| Persistent checkpoints, formal gates, cross-role concurrency, Wiki | deferred to [ROADMAP.md](./ROADMAP.md) |
+| Persistent checkpoints, formal gates, cross-role concurrency, Wiki | deferred to [ROADMAP.md](./internal/ROADMAP.md) |
 
 The two reviewer responsibilities are intentionally distinct. Discovery Reviewer assesses continuation value across the session. Turn Critic assesses candidate semantic quality and may trigger bounded repair. Neither is a human approver. No unbounded internal agent loop; no review of every human utterance as a permission condition.
 
@@ -249,7 +249,7 @@ The Session Wiki projects committed state and the RD response. The assigned RD
 receives the submitted version. Project and workspace rules use separate relational
 tables with scope authorization and revision checks. The platform exports all three
 as OKF bundles. Published Project and workspace rules are scoped references
-for the Discovery graph. [ROADMAP §3.1](./ROADMAP.md#31-scope-and-requirements-from-spec-54-fr-010--fr-011)
+for the Discovery graph. [ROADMAP §3.1](./internal/ROADMAP.md#31-scope-and-requirements-from-spec-54-fr-010--fr-011)
 defines the Session, Project and workspace-wide knowledge boundaries.
 
 ### 6.2 Daily Session OKF and retrieval
@@ -291,7 +291,7 @@ First mock graph routes, then schemas/validator/repository, then model adapter a
 
 ## 8. Target architecture (moved)
 
-[ROADMAP.md](./ROADMAP.md) §1–3 remains authority for formal role-specific graphs, dual gates and project knowledge. Neither readiness nor Wiki is needed for P0a.
+[ROADMAP.md](./internal/ROADMAP.md) §1–3 remains authority for formal role-specific graphs, dual gates and project knowledge. Neither readiness nor Wiki is needed for P0a.
 
 ## 9. Verification
 
