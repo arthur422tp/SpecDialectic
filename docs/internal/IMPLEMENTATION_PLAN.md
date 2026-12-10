@@ -3,7 +3,7 @@
 - **Version:** 1.1.0
 - **Design release:** v1.1.0
 - **Status:** M1 prototype implemented; M0 proxy closeout complete for engineering; human validation deferred
-- **Authority:** [SPEC.md](./SPEC.md) §10–11; [EVALUATION.md](./EVALUATION.md) controls protocol.
+- **Authority:** [SPEC.md](../SPEC.md) §10–11; [EVALUATION.md](./EVALUATION.md) controls protocol.
 
 ## 0. Scope lock
 
@@ -146,6 +146,6 @@ when this feature records a new event.
 Use B as the working comparison and provisional exploration strategy while
 the platform is prepared for human testing. Keep A as a baseline and B+R
 available for convergence experiments. The
-[2026-12-06 AI requester and RD proxy pilot](./AI_PROXY_PILOT_2026-12-06.md)
+[2026-12-06 AI requester and RD proxy pilot](../AI_PROXY_PILOT_2026-12-06.md)
 records the interim evidence, failure modes and scope. Reassess against human
 requester and RD feedback once the platform is available to participants.

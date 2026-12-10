@@ -52,6 +52,6 @@ B 在這次試跑可保留結構化需求，又拿到與其他組相同的 RD �
 輸出未決事項的正確性、RD 追問數、以及交接是否有可執行的下一步。
 
 原始對話、供應商呼叫紀錄、試驗規則、盲評封包及組別對照已收錄在
-[試驗資料](./evidence/ai-proxy-pilot-2026-12-06/README.md)。成本為該實驗紀錄的保守值，
+[試驗資料](./internal/evidence/ai-proxy-pilot-2026-12-06/README.md)。成本為該實驗紀錄的保守值，
 不含本次 subagent 執行費用。瀏覽器 pilot 和平台都已採用 B 作為預設策略，
 可用 `DISCOVERY_WEB_STRATEGY=br` 切換。

@@ -4,7 +4,7 @@
 - **Design release:** v1.1.0 (planning baseline; no empirical validation)
 - **Status:** Deferred designs — not a backlog
 - **Date:** 2026-12-03
-- **Authority:** [SPEC.md](./SPEC.md) v0.4.3 定義階段範圍與啟動條件（§10.2）；本文件保存 P0b 以後的設計內容
+- **Authority:** [SPEC.md](../SPEC.md) v0.4.3 定義階段範圍與啟動條件（§10.2）；本文件保存 P0b 以後的設計內容
 
 > 這裡保存 P0b 以後的目標設計，讓現行文件只描述 P0a。內容不構成實作義務；每個階段依前一階段的證據另行決定是否啟動，啟動時再把相關段落搬回對應的現行文件並重新審視。
 

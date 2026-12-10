@@ -11,7 +11,7 @@ preview. That preview did not use the proposed pilot budgets and cannot supply
 formal calibration. Keep these candidates and their related task families out
 of the held-out pool.
 
-The [candidate manifest](../tests/fixtures/evaluation/pilot-candidates.json)
+The [candidate manifest](../../tests/fixtures/evaluation/pilot-candidates.json)
 contains the reviewed openings, simulator policies, targets and reply caps.
 Its split is `pilot-candidate`; use a separately approved and hashed copy for
 the formal run.

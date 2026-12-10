@@ -6,7 +6,7 @@ JSONL。試驗規則見 [protocol.md](protocol.md)。[blind-packets.json](blind-
 從 repo 根目錄執行以下命令，可重算成本和呼叫數，再產生盲評封包。
 
 ```sh
-cd docs/evidence/ai-proxy-pilot-2026-12-06
+cd docs/internal/evidence/ai-proxy-pilot-2026-12-06
 python3 - <<'PY'
 import json
 from decimal import Decimal
@@ -27,4 +27,4 @@ python3 blind.py
 `turn.py` 是當時的單輪腳本。若要重跑，請從乾淨的暫存目錄執行腳本，
 用原始 commit `735e925` 的 `src/` 作為 `PYTHONPATH`，並配置試驗使用的模型部署。
 重播需求方可以依序使用各場次 `snapshot.messages` 中的使用者訊息。新的供應商輸出
-與重新召集的 RD 評級可能不同。原始 RD 盲評摘要見 [試驗紀錄](../../AI_PROXY_PILOT_2026-12-06.md)。
+與重新召集的 RD 評級可能不同。原始 RD 盲評摘要見 [試驗紀錄](../../../AI_PROXY_PILOT_2026-12-06.md)。

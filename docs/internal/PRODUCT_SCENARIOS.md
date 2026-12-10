@@ -2,7 +2,7 @@
 
 - **Version:** 1.1.0
 - **Status:** Illustrative planning scenarios, not frozen evaluation fixtures or acceptance requirements
-- **Authority:** [SPEC.md](./SPEC.md), [ROADMAP.md](./ROADMAP.md); experimental fixtures follow [EVALUATION.md](./EVALUATION.md).
+- **Authority:** [SPEC.md](../SPEC.md), [ROADMAP.md](./ROADMAP.md); experimental fixtures follow [EVALUATION.md](./EVALUATION.md).
 
 All scenarios are synthetic. They describe desired behavior rather than demonstrated capability. Do not copy answers or scoring targets from these examples into held-out evaluation prompts.
 

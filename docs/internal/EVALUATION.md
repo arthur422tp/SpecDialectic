@@ -4,7 +4,7 @@
 - **Design release:** v1.1.0
 - **Status:** Proposed formal protocol; exploratory calibration and engineering results recorded
 - **Date:** 2026-12-03
-- **Authority:** Experiment protocol and metrics. [SPEC.md](./SPEC.md) v0.4.3 controls scope; [ARCHITECTURE.md](./ARCHITECTURE.md), [DOMAIN_MODEL.md](./DOMAIN_MODEL.md), [QUESTION_PLANNER.md](./QUESTION_PLANNER.md) define contracts.
+- **Authority:** Experiment protocol and metrics. [SPEC.md](../SPEC.md) v0.4.3 controls scope; [ARCHITECTURE.md](../ARCHITECTURE.md), [DOMAIN_MODEL.md](../DOMAIN_MODEL.md), [QUESTION_PLANNER.md](./QUESTION_PLANNER.md) define contracts.
 
 ## 1. Research questions
 
