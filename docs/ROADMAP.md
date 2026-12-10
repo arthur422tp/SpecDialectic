@@ -150,7 +150,10 @@ P1：獨立 RD Technical Review Graph、每個 Project 各自的 LLM Wiki、具�
 | Global LLM Wiki（工作區共用） | 某家公司或合作團隊的規定、開發習慣與審查準則。以工作區為授權邊界，條目須有擁有者、適用範圍及人工批准。 | 在 Project 知識循環驗證後評估，未排期。 |
 
 平台以 workspace → project → discovery session 作為資料與權限歸屬。首批
-PostgreSQL migration 保存帳號、成員、對話及版本化交接。平台的 Session Wiki
+PostgreSQL migration 保存帳號、成員、版本化交接，以及瘦化的
+`discovery_sessions.state`（不含 `snapshot.messages`）；已提交的對話列存於
+append-only 的 `discovery_messages`，載入時 hydrate 進既有
+`Snapshot.messages`。平台的 Session Wiki
 從草稿與 RD 回覆產生；Project 與工作區共用規則由各自有權限的人發布。三種
 範圍均提供 OKF v0.3 匯出。完整知識提案、來源關聯管理、審核與進階檢索
 依後續知識情境擴充。
