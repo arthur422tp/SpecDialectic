@@ -143,8 +143,13 @@ class ExploreCasTests(unittest.TestCase):
         self.assertTrue(locked)
         self.assertIn("discovery_sessions", locked[0])
 
+    def test_restore_state_requires_schema_version(self):
+        from discovery.session_persistence import UnsupportedStateSchema
+        with self.assertRaises(UnsupportedStateSchema):
+            restore_state({"state_version": 2, "state": None})  # missing state_schema_version
+
     def test_incremented_state_version_still_restores(self):
-        session = restore_state({"state_version": 2, "state": None})
+        session = restore_state({"state_version": 2, "state_schema_version": 2, "state": None})
         self.assertEqual(session.snapshot.revision, 0)
 
 

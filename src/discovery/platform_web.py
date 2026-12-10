@@ -35,6 +35,13 @@ from .platform_db import (
 )
 from .public_lookup import startup_lookup
 from .rd_review import Handoff, build_rd_reply_graph, review_text
+from .session_persistence import (
+    STATE_SCHEMA_VERSION,
+    UnsupportedStateSchema,
+    hydrate_session,
+    require_state_schema,
+    session_state_for_persist,
+)
 from .settings_crypto import decrypt_model_settings, encrypt_model_settings
 from .state import Session
 from .transport import turn_deadline
@@ -49,16 +56,15 @@ from .web import (
 from .wiki import daily_wiki, okf_bundle, session_wiki
 
 SESSION = TypeAdapter(Session)
-SESSION_VERSION = 1
 DUMMY_PASSWORD_HASH = password_hash(secrets.token_hex(32))
 
 
-def restore_state(row):
-    # state_version is the optimistic write counter. SESSION_VERSION is the oldest blob we can read.
-    version = row["state_version"]
-    if type(version) is not int or version < SESSION_VERSION:
-        raise ValueError("Unsupported persisted session version")
-    return SESSION.validate_python(row["state"]) if row["state"] is not None else Session()
+def restore_state(row, message_rows=()):
+    require_state_schema(row)
+    session = SESSION.validate_python(row["state"]) if row["state"] is not None else Session()
+    # Ignore any residual jsonb messages; table rows win.
+    session = replace(session, snapshot=replace(session.snapshot, messages=()))
+    return hydrate_session(session, message_rows)
 
 
 class PlatformRuntime:
