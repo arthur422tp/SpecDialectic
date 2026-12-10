@@ -3,8 +3,8 @@
 import unittest
 from uuid import uuid4
 
-from discovery.session_persistence import STATE_SCHEMA_VERSION, new_messages, session_state_for_persist
-from discovery.state import Message, Session, Snapshot
+from discovery.session_persistence import STATE_SCHEMA_VERSION
+from discovery.state import Message
 
 
 class FakeResult:
@@ -146,8 +146,8 @@ class CasSchemaVersionTests(unittest.TestCase):
 
 class SchemaErrorMappingTests(unittest.TestCase):
     def test_unsupported_schema_uses_user_message(self):
-        from discovery.session_persistence import UnsupportedStateSchema
         from discovery.platform_web import map_persistence_error
+        from discovery.session_persistence import UnsupportedStateSchema
 
         status, body = map_persistence_error(
             UnsupportedStateSchema("too_new", "場次資料版本過新，請升級應用程式。")

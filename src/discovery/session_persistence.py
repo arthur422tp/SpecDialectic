@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 from pydantic import TypeAdapter
 
 from .public_lookup import PublicSource
-from .state import Message, Session, Snapshot
+from .state import Message, Session
 
 STATE_SCHEMA_VERSION = 2
 SESSION = TypeAdapter(Session)

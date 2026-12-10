@@ -1,7 +1,6 @@
 """Unit tests for session message persistence helpers."""
 
 import unittest
-from dataclasses import replace
 
 from discovery.session_persistence import (
     STATE_SCHEMA_VERSION,
