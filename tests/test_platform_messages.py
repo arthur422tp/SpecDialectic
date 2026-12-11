@@ -10,6 +10,11 @@ from discovery.state import Message
 MIGRATION_008 = (
     Path(__file__).resolve().parents[1] / "migrations" / "008_messages_and_schema_version.sql"
 )
+MIGRATION_009 = (
+    Path(__file__).resolve().parents[1]
+    / "migrations"
+    / "009_question_events_and_schema_version.sql"
+)
 
 
 class FakeResult:
@@ -50,6 +55,14 @@ class Migration008InvariantTests(unittest.TestCase):
     def test_migration_sets_state_schema_default_to_current_version(self):
         sql = MIGRATION_008.read_text(encoding="utf-8")
         self.assertIn("ALTER COLUMN state_schema_version SET DEFAULT 2", sql)
+
+
+class Migration009InvariantTests(unittest.TestCase):
+    def test_migration_creates_question_events_table_and_schema_v3(self):
+        sql = MIGRATION_009.read_text(encoding="utf-8")
+        self.assertIn("discovery_question_events", sql)
+        self.assertIn("state_schema_version = 3", sql)
+        self.assertIn("ordinality - 1", sql)
 
 
 class CreateSessionSchemaVersionTests(unittest.TestCase):
@@ -98,7 +111,7 @@ class LoadSessionTests(unittest.TestCase):
         from discovery.platform_web import load_session
         db = FakeDb()
         row = {"id": "11111111-1111-1111-1111-111111111111",
-               "state_version": 1, "state_schema_version": 2, "state": None}
+               "state_version": 1, "state_schema_version": STATE_SCHEMA_VERSION, "state": None}
         session = load_session(db, row)
         self.assertEqual(session.snapshot.messages[0].id, "m1")
         self.assertTrue(any("discovery_messages" in s for s in db.statements))
@@ -159,7 +172,7 @@ class CasSchemaVersionTests(unittest.TestCase):
         session_id = uuid4()
         row = {
             "id": session_id, "strategy": "b", "rd_id": uuid4(), "project_id": uuid4(),
-            "requester_id": user, "state_version": 1, "state_schema_version": 2,
+            "requester_id": user, "state_version": 1, "state_schema_version": STATE_SCHEMA_VERSION,
             "state": None, "title": "t",
         }
         db = self._explore_db(row)
@@ -182,7 +195,7 @@ class CasSchemaVersionTests(unittest.TestCase):
         session_id = uuid4()
         row = {
             "id": session_id, "strategy": "b", "rd_id": uuid4(), "project_id": uuid4(),
-            "requester_id": user, "state_version": 1, "state_schema_version": 2,
+            "requester_id": user, "state_version": 1, "state_schema_version": STATE_SCHEMA_VERSION,
             "state": None, "title": "t",
         }
         db = self._explore_db(row, conflict=True)
