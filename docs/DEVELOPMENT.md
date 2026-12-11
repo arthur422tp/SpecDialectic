@@ -326,13 +326,15 @@ another turn already committed.
 
 `state_version` is the optimistic-lock counter for explore commits only.
 `state_schema_version` records the shape of the `discovery_sessions.state` jsonb
-blob (current value `2` after migration `008_messages_and_schema_version.sql`).
+blob (current value `3` after migration `009_question_events_and_schema_version.sql`).
 Do not use `state_version` to infer blob compatibility. Migration `008` creates
 `discovery_messages`, backfills prior jsonb messages, strips
-`snapshot.messages` from `state`, and sets `state_schema_version = 2`. On
-explore commit, the platform writes a slim state blob, CAS-updates
+`snapshot.messages` from `state`, and sets `state_schema_version = 2`. Migration
+`009` creates `discovery_question_events`, backfills prior jsonb question events,
+strips `snapshot.question_events` from `state`, and sets `state_schema_version = 3`.
+On explore commit, the platform writes a slim state blob, CAS-updates
 `state_version` and `state_schema_version`, and append-only `INSERT`s only new
-message rows in the same transaction. Load and hydrate behavior is covered by
+message rows and new question_event rows in the same transaction. Load and hydrate behavior is covered by
 `tests.test_session_persistence`.
 
 Checkpoint deserialization uses an explicit project-type allowlist and is

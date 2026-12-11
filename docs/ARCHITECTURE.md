@@ -236,10 +236,12 @@ Persist workspace, project and discovery session ownership, committed
 conversation rows, draft state, immutable submitted revisions, the assigned RD
 reviewer, the RD's original notes and published reply, and the requester's
 disposition. On the platform, committed conversation messages are stored in
-`discovery_messages` (append-only). `discovery_sessions.state` holds the rest
-of the `Session` jsonb without embedding the message list; loads join the slim
-state row with ordered message rows and hydrate into `Snapshot.messages` for
-graph, export and views. Each submitted revision binds the source session,
+`discovery_messages` (append-only). Committed `question_events` are stored in
+`discovery_question_events` (append-only). `discovery_sessions.state` holds the rest
+of the `Session` jsonb without embedding the message list or the event list; loads join the slim
+state row with ordered message and question_event rows and hydrate into
+`Snapshot.messages` and `Snapshot.question_events` for
+graph, export and views. `snapshot.items` may still remain in the session jsonb in this batch. Each submitted revision binds the source session,
 draft revision, requester and submission time. RD drafting reads that snapshot
 and leaves publication to the assigned RD. Requester disposition references the
 published reply. These business records allow restart recovery while the graphs
