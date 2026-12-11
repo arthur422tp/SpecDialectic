@@ -1,10 +1,10 @@
 # AI-Guided Requirement Discovery & Negotiation Platform
 
-- **Version:** 0.4.3
-- **Design release:** v1.1.0 (planning baseline; no empirical validation)
-- **Status:** Proposed — experiment-first specification
+- **Document version:** 0.4.3
+- **Design package:** v1.1.0 (planning baseline; no empirical validation)
+- **Doc status:** `active-contract` — experiment-first specification
 - **Project type:** Side project（是否開源尚未決定）
-- **Last updated:** 2026-12-03
+- **Last updated:** 2026-12-11
 - **Current implementation scope:** P0a only
 - **Previous version:** SPEC v0.4.2
 

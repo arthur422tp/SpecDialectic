@@ -1,8 +1,9 @@
 # Implementation Plan
 
-- **Version:** 1.1.0
-- **Design release:** v1.1.0
-- **Status:** M1 prototype implemented; M0 proxy closeout complete for engineering; human validation deferred
+- **Document version:** 1.1.0
+- **Design package:** v1.1.0
+- **Doc status:** `planning-record` — M1 prototype implemented; human validation deferred
+- **Last updated:** 2026-12-11
 - **Authority:** [SPEC.md](../SPEC.md) §10–11; [EVALUATION.md](./EVALUATION.md) controls protocol.
 
 ## 0. Scope lock

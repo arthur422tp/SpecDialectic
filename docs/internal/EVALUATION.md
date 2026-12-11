@@ -1,9 +1,9 @@
 # AI-Guided Requirement Discovery Platform — Evaluation
 
-- **Version:** 0.2.3
-- **Design release:** v1.1.0
-- **Status:** Proposed formal protocol; exploratory calibration and engineering results recorded
-- **Date:** 2026-12-03
+- **Document version:** 0.2.3
+- **Design package:** v1.1.0
+- **Doc status:** `protocol` — formal experiment protocol; exploratory results recorded
+- **Last updated:** 2026-12-11
 - **Authority:** Experiment protocol and metrics. [SPEC.md](../SPEC.md) v0.4.3 controls scope; [ARCHITECTURE.md](../ARCHITECTURE.md), [DOMAIN_MODEL.md](../DOMAIN_MODEL.md), [QUESTION_PLANNER.md](./QUESTION_PLANNER.md) define contracts.
 
 ## 1. Research questions

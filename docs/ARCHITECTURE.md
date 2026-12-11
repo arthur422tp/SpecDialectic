@@ -1,9 +1,9 @@
 # AI-Guided Requirement Discovery & Negotiation Platform — Architecture
 
-- **Version:** 0.4.3
-- **Design release:** v1.1.0 (planning baseline; no empirical validation)
-- **Status:** Proposed — experiment-first architecture
-- **Date:** 2026-12-03
+- **Document version:** 0.4.3
+- **Design package:** v1.1.0 (planning baseline; no empirical validation)
+- **Doc status:** `active-contract` — experiment-first architecture
+- **Last updated:** 2026-12-11
 - **Scope:** P0a only; supersedes v0.4.2
 - **Authority:** [SPEC.md](./SPEC.md) v0.4.3; domain contracts in [DOMAIN_MODEL.md](./DOMAIN_MODEL.md), decision policy in [QUESTION_PLANNER.md](./internal/QUESTION_PLANNER.md), experiment protocol in [EVALUATION.md](./internal/EVALUATION.md).
 
