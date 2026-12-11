@@ -41,6 +41,7 @@
 | DD-029 | Turn-local interrupt ≠ long-running session run; checkpoint is execution-only | accepted — phase 3; ARCHITECTURE §2 |
 | DD-030 | SSE transport ≠ business commit; authoritative view is `done` / JSON response | accepted — phase 4; ARCHITECTURE §2, §5 |
 | DD-031 | Committed conversation rows authoritative in `discovery_messages`; `state_schema_version` separate from CAS `state_version` | accepted — ARCHITECTURE §6.1; DEVELOPMENT platform persistence |
+| DD-032 | Committed question_events authoritative in `discovery_question_events`; schema 3; items remain in session jsonb this batch | accepted — ARCHITECTURE §6.1; DEVELOPMENT platform persistence |
 
 ## 2. Open decisions
 

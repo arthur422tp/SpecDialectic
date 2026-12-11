@@ -7,9 +7,9 @@ from psycopg.types.json import Jsonb
 from pydantic import TypeAdapter
 
 from .public_lookup import PublicSource
-from .state import Message, Session
+from .state import Message, QuestionEvent, Session
 
-STATE_SCHEMA_VERSION = 2
+STATE_SCHEMA_VERSION = 3
 SESSION = TypeAdapter(Session)
 
 
@@ -50,15 +50,38 @@ def messages_from_rows(rows: Iterable[Mapping]) -> tuple[Message, ...]:
     return tuple(messages)
 
 
-def hydrate_session(session: Session, rows: Iterable[Mapping]) -> Session:
-    messages = messages_from_rows(rows)
-    return replace(session, snapshot=replace(session.snapshot, messages=messages))
+def question_events_from_rows(rows: Iterable[Mapping]) -> tuple[QuestionEvent, ...]:
+    ordered = sorted(rows, key=lambda row: int(row["sequence"]))
+    return tuple(
+        QuestionEvent(
+            id=row["id"],
+            turn_id=row.get("turn_id") or "",
+            message_id=row.get("message_id") or "",
+            text=row["text"],
+            target_item_id=row.get("target_item_id"),
+        )
+        for row in ordered
+    )
+
+
+def hydrate_session(
+    session: Session,
+    message_rows: Iterable[Mapping] = (),
+    question_event_rows: Iterable[Mapping] = (),
+) -> Session:
+    messages = messages_from_rows(message_rows)
+    events = question_events_from_rows(question_event_rows)
+    return replace(
+        session,
+        snapshot=replace(session.snapshot, messages=messages, question_events=events),
+    )
 
 
 def session_state_for_persist(session: Session) -> dict:
     payload = SESSION.dump_python(session, mode="json")
     snapshot = dict(payload.get("snapshot") or {})
     snapshot["messages"] = []
+    snapshot["question_events"] = []
     payload["snapshot"] = snapshot
     return payload
 
@@ -66,6 +89,13 @@ def session_state_for_persist(session: Session) -> dict:
 def new_messages(before: tuple[Message, ...], after: tuple[Message, ...]) -> tuple[Message, ...]:
     seen = {message.id for message in before}
     return tuple(message for message in after if message.id not in seen)
+
+
+def new_question_events(
+    before: tuple[QuestionEvent, ...], after: tuple[QuestionEvent, ...]
+) -> tuple[QuestionEvent, ...]:
+    seen = {event.id for event in before}
+    return tuple(event for event in after if event.id not in seen)
 
 
 def fetch_message_rows(db, session_id):
@@ -95,5 +125,34 @@ def insert_messages(db, session_id, messages: tuple[Message, ...]) -> None:
                     {"title": s.title, "url": s.url, "excerpt": s.excerpt}
                     for s in message.public_sources
                 ]),
+            ),
+        )
+
+
+def fetch_question_event_rows(db, session_id):
+    result = db.execute(
+        """SELECT id, turn_id, message_id, text, target_item_id, sequence
+           FROM discovery_question_events WHERE session_id = %s ORDER BY sequence""",
+        (session_id,),
+    )
+    return list(result.fetchall())
+
+
+def insert_question_events(
+    db, session_id, events: tuple[QuestionEvent, ...], *, start_sequence: int
+) -> None:
+    for offset, event in enumerate(events):
+        db.execute(
+            """INSERT INTO discovery_question_events
+               (session_id, id, turn_id, message_id, text, target_item_id, sequence)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+            (
+                session_id,
+                event.id,
+                event.turn_id,
+                event.message_id,
+                event.text,
+                event.target_item_id,
+                start_sequence + offset,
             ),
         )

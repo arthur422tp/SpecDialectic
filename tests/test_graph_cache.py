@@ -115,7 +115,7 @@ class ServerGraphCacheTests(unittest.TestCase):
             user = uuid4()
             row = {
                 "id": uuid4(), "strategy": "b", "rd_id": uuid4(), "project_id": uuid4(),
-                "state_version": 1, "state_schema_version": 2, "state": None, "title": "t",
+                "state_version": 1, "state_schema_version": 3, "state": None, "title": "t",
             }
 
             class DB:
@@ -151,7 +151,7 @@ class ServerGraphCacheTests(unittest.TestCase):
             user = uuid4()
             row = {
                 "id": uuid4(), "strategy": "b", "rd_id": uuid4(), "project_id": uuid4(),
-                "state_version": 1, "state_schema_version": 2, "state": None, "title": "t",
+                "state_version": 1, "state_schema_version": 3, "state": None, "title": "t",
             }
 
             class DB:
@@ -213,7 +213,7 @@ class ServerGraphCacheTests(unittest.TestCase):
             user = uuid4()
             row = {
                 "id": session_id, "strategy": "b", "rd_id": uuid4(), "project_id": uuid4(),
-                "state_version": 1, "state_schema_version": 2, "state": None, "title": "t",
+                "state_version": 1, "state_schema_version": 3, "state": None, "title": "t",
             }
             graph = server.graph_for("b")
             original_restore = graph.restore_session
