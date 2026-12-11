@@ -1,6 +1,6 @@
 # AI-Guided Requirement Discovery & Negotiation Platform
 
-**Design package v1.1.0 · 2026-12-03 · Decision-guided discovery revision**
+**Design package:** v1.1.0 · **Last updated:** 2026-12-11 · Decision-guided discovery revision
 
 需求不是使用者提供給系統的一個既定輸入，而是使用者與 AI 共同探索後形成的結果。
 
@@ -12,7 +12,7 @@ M0 的代理評估用於工程迭代。正式 M2 配對評估、真人 RD 校準
 
 ## Reading order
 
-| Document | Version | Responsibility |
+| Document | Document version | Responsibility |
 |---|---|---|
 | [SPEC.md](./SPEC.md) | 0.4.3 | Product vision, scope, hypotheses and phase gates |
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | 0.4.3 | Execution, ownership and failure boundaries |
