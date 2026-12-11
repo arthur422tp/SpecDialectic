@@ -1,10 +1,9 @@
 """Platform message load/commit wiring."""
 
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
-
-from dataclasses import replace
 
 from discovery.session_persistence import STATE_SCHEMA_VERSION
 from discovery.state import Message, QuestionEvent

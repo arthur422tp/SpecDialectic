@@ -7,8 +7,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from discovery.errors import UserInputError
-from discovery.session_persistence import STATE_SCHEMA_VERSION
 from discovery.platform_web import PlatformHandler, PlatformServer, restore_state
+from discovery.session_persistence import STATE_SCHEMA_VERSION
 
 
 def _handler(server):
