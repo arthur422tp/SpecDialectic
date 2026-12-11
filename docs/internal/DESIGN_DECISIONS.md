@@ -1,8 +1,9 @@
 # Design Decisions
 
-- **Version:** 1.1.0
-- **Design release:** v1.1.0
-- **Status:** Planning decisions, not empirical findings
+- **Document version:** 1.1.0
+- **Design package:** v1.1.0
+- **Doc status:** `planning-record` — not empirical findings
+- **Last updated:** 2026-12-11
 - **Authority:** linked documents define contracts.
 
 ## 1. Decision register
