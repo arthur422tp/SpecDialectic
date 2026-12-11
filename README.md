@@ -64,7 +64,13 @@ SpecDialectic keeps that conversation on screen. You describe the work in ordina
 
 Someone says they want an alert when a stock hits a price. The assistant asks which markets belong in the first version, and whether a price that crosses the target again should alert every time. The draft records Taiwan stocks, an iPhone push, and one alert per target price. Data latency and licensing stay with engineering to verify.
 
-The [screenshots above](#example) show that conversation, then an engineering reply that proposes a one-time alert prototype and names what still needs checking. The pictures are the real interface. The dialogue is a demonstration.
+![Discovery chat with a live requirement draft](docs/images/discovery.png)
+
+After handoff, engineering can reply with a one-time alert prototype and name what still needs checking.
+
+![RD review of the submitted draft, technical notes, and reply](docs/images/rd-handoff.png)
+
+*The pictures are the real interface. The dialogue is a demonstration.*
 
 ### Run it
 
