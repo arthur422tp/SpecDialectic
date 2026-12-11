@@ -39,9 +39,12 @@ from .session_persistence import (
     STATE_SCHEMA_VERSION,
     UnsupportedStateSchema,
     fetch_message_rows,
+    fetch_question_event_rows,
     hydrate_session,
     insert_messages,
+    insert_question_events,
     new_messages,
+    new_question_events,
     require_state_schema,
     session_state_for_persist,
 )
@@ -62,16 +65,23 @@ SESSION = TypeAdapter(Session)
 DUMMY_PASSWORD_HASH = password_hash(secrets.token_hex(32))
 
 
-def restore_state(row, message_rows=()):
+def restore_state(row, message_rows=(), question_event_rows=()):
     require_state_schema(row)
     session = SESSION.validate_python(row["state"]) if row["state"] is not None else Session()
-    # Ignore any residual jsonb messages; table rows win.
-    session = replace(session, snapshot=replace(session.snapshot, messages=()))
-    return hydrate_session(session, message_rows)
+    # Ignore any residual jsonb messages/events; table rows win.
+    session = replace(
+        session,
+        snapshot=replace(session.snapshot, messages=(), question_events=()),
+    )
+    return hydrate_session(session, message_rows, question_event_rows)
 
 
 def load_session(db, row):
-    return restore_state(row, fetch_message_rows(db, row["id"]))
+    return restore_state(
+        row,
+        fetch_message_rows(db, row["id"]),
+        fetch_question_event_rows(db, row["id"]),
+    )
 
 
 def map_persistence_error(error):
@@ -661,8 +671,10 @@ class PlatformHandler(HealthHandler):
                     self.record_wiki(db, session_id, after.revision, "draft",
                                      render_draft(replace(after, items=changed)))
                 before_messages = before.messages
+                before_events = before.question_events
                 after_session = graph.export_session(pilot.id)
                 after_messages = after_session.snapshot.messages
+                after_events = after_session.snapshot.question_events
                 expected = row["state_version"]
                 updated = db.execute(
                     """UPDATE discovery_sessions
@@ -680,6 +692,12 @@ class PlatformHandler(HealthHandler):
                     db.rollback()
                     return 409, {"error": "場次正在處理另一個操作，請稍後再試。"}, {}
                 insert_messages(db, session_id, new_messages(before_messages, after_messages))
+                insert_question_events(
+                    db,
+                    session_id,
+                    new_question_events(before_events, after_events),
+                    start_sequence=len(before_events),
+                )
                 if command.get("action") == "review_decision":
                     db.execute("UPDATE handoffs SET decision = %s WHERE session_id = %s",
                                (pilot.handoff.decision, session_id))

@@ -7,6 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from discovery.errors import UserInputError
+from discovery.session_persistence import STATE_SCHEMA_VERSION
 from discovery.platform_web import PlatformHandler, PlatformServer, restore_state
 
 
@@ -69,7 +70,7 @@ class ExploreCasTests(unittest.TestCase):
         session_id = uuid4()
         row = {
             "id": session_id, "strategy": "b", "rd_id": uuid4(), "project_id": uuid4(),
-            "requester_id": user, "state_version": 1, "state_schema_version": 2,
+            "requester_id": user, "state_version": 1, "state_schema_version": STATE_SCHEMA_VERSION,
             "state": None, "title": "t",
         }
         db = _DB(row, user, conflict=conflict, advisory_busy=advisory_busy)
@@ -119,7 +120,7 @@ class ExploreCasTests(unittest.TestCase):
         self.assertIn("WHERE id = %s AND state_version = %s", update)
         params = next(params for sql, params in zip(db.statements, db.params) if "UPDATE discovery_sessions" in sql)
         self.assertEqual(params[1], 2)
-        self.assertEqual(params[2], 2)
+        self.assertEqual(params[2], STATE_SCHEMA_VERSION)
         self.assertEqual(params[4], 1)
         self.assertIn("state_schema_version", update)
 
@@ -151,7 +152,11 @@ class ExploreCasTests(unittest.TestCase):
             restore_state({"state_version": 2, "state": None})  # missing state_schema_version
 
     def test_incremented_state_version_still_restores(self):
-        session = restore_state({"state_version": 2, "state_schema_version": 2, "state": None})
+        session = restore_state({
+            "state_version": 2,
+            "state_schema_version": STATE_SCHEMA_VERSION,
+            "state": None,
+        })
         self.assertEqual(session.snapshot.revision, 0)
 
 
