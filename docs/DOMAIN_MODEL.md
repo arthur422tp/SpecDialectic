@@ -1,9 +1,10 @@
 # AI-Guided Requirement Discovery & Negotiation Platform — Domain Model
 
-- **Version:** 0.2.3
-- **Design release:** v1.1.0
-- **Status:** Proposed; P0a only
-- **Date:** 2026-12-03
+- **Document version:** 0.2.3
+- **Design package:** v1.1.0
+- **Doc status:** `active-contract`
+- **Last updated:** 2026-12-11
+- **Scope:** P0a only
 - **Authority:** [SPEC.md](./SPEC.md) v0.4.3; [ARCHITECTURE.md](./ARCHITECTURE.md) v0.4.3. Supersedes v0.2.2.
 
 ## 0. Principles
