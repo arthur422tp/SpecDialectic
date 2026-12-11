@@ -2,7 +2,7 @@
 
 - **日期：** 2026-12-11
 - **來源：** 《SpecDialectic 架構審查》DOC-8；DOC-3（PR #10）已合併
-- **狀態：** 設計已核准，待實作計畫
+- **狀態：** 設計已核准，實作完成
 - **前置：** `main` 含 docs slim-down 與 README 截圖刷新
 - **後續：** OpenAPI 產品化、DOC-9、`question_events`／items 正規化（非本批）
 
@@ -87,6 +87,6 @@
 
 ## 6. 完成檢查
 
-- [ ] 九個目標檔（含 docs/README）表頭／索引已對齊
-- [ ] Doc status 詞表無自由發揮
-- [ ] 未 bump 版號、未改 OpenAPI／TRY／DEVELOPMENT 表頭補齊、未動 question_events
+- [x] 九個目標檔（含 docs/README）表頭／索引已對齊
+- [x] Doc status 詞表無自由發揮
+- [x] 未 bump 版號、未改 OpenAPI／TRY／DEVELOPMENT 表頭補齊、未動 question_events
