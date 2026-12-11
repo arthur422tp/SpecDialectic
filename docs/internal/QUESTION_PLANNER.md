@@ -1,10 +1,10 @@
 # AI-Guided Requirement Discovery & Negotiation Platform — Question Planner
 
-- **Version:** 0.2.3
-- **Design release:** v1.1.0
-- **Status:** Proposed; direct B and convergence-guided B+R; C/D optional
-- **Date:** 2026-12-03
-- **Dependencies:** [SPEC.md](../SPEC.md) v0.4.3; [ARCHITECTURE.md](../ARCHITECTURE.md) v0.4.3; [DOMAIN_MODEL.md](../DOMAIN_MODEL.md) v0.2.3
+- **Document version:** 0.2.3
+- **Design package:** v1.1.0
+- **Doc status:** `protocol` — direct B and convergence-guided B+R; C/D optional
+- **Last updated:** 2026-12-11
+- **Authority:** [SPEC.md](../SPEC.md) v0.4.3; [ARCHITECTURE.md](../ARCHITECTURE.md) v0.4.3; [DOMAIN_MODEL.md](../DOMAIN_MODEL.md) v0.2.3
 
 > The next action should improve a consequential decision, help the requester form or reaffirm a preference, or answer their actual question. It need not fill a field or even be a question.
 
