@@ -2,7 +2,7 @@
 
 - **日期：** 2026-12-11
 - **來源：** 《SpecDialectic 架構審查》messages 後續；DOC-8（PR #11）已合併；messages 表拆分（DB-2／DB-3，migration `008`）已在 `main`
-- **狀態：** 設計已核准，待實作計畫
+- **狀態：** 設計已核准，實作完成
 - **前置：** `STATE_SCHEMA_VERSION = 2`；`discovery_messages` 已為對話權威；`snapshot.question_events` 仍在 `discovery_sessions.state` jsonb
 - **後續：** items 正規化、OpenAPI 產品化、DOC-9（非本批）
 
@@ -132,8 +132,8 @@ Browser / ASGI
 
 ## 9. 完成檢查
 
-- [ ] `009` 建表、backfill、剝 events、`state_schema_version=3`
-- [ ] Platform restore／commit hydrate＋append-only events
-- [ ] Domain／API／interrupt／SSE／CAS 語意未改
-- [ ] 文件已說明表權威與 schema 3
-- [ ] 未做 items 拆分／OpenAPI／雙讀
+- [x] `009` 建表、backfill、剝 events、`state_schema_version=3`
+- [x] Platform restore／commit hydrate＋append-only events
+- [x] Domain／API／interrupt／SSE／CAS 語意未改
+- [x] 文件已說明表權威與 schema 3
+- [x] 未做 items 拆分／OpenAPI／雙讀
