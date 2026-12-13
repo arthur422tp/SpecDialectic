@@ -130,7 +130,12 @@ def _slim_snapshot_blob(snapshot: dict, *, notes: list[str] | None = None) -> di
 
 
 def session_state_for_persist(session: Session) -> dict:
-    """Dump Session for CAS jsonb: strip table-backed lists and nested transcripts."""
+    """Dump Session for CAS jsonb: strip table-backed lists and nested transcripts.
+
+    Nested ``latest_outcome.snapshot`` keeps metadata only (no messages/events/
+    typed items); ``model_attempts`` are cleared. Reload must hydrate draft
+    state from the top-level snapshot plus table rows, not from nested outcome.
+    """
     payload = SESSION.dump_python(session, mode="json")
     payload["snapshot"] = _slim_snapshot_blob(
         dict(payload.get("snapshot") or {}),

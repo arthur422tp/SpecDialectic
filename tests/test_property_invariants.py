@@ -145,13 +145,14 @@ class DomainInvariantPropertyTests(TestCase):
             check_fields(item, messages)
         self.assertEqual(ctx.exception.detail, "category_stance_mismatch")
 
-    @given(st.text(min_size=1, max_size=40), st.text(min_size=1, max_size=40))
+    @given(st.text(min_size=1, max_size=40))
     @settings(max_examples=40)
-    def test_duplicate_canonical_content_rejected(self, left, right):
+    def test_duplicate_canonical_content_rejected(self, content):
         from unicodedata import normalize
 
-        if normalize("NFC", left.strip()) != normalize("NFC", right.strip()):
-            return
+        # Same proposition with NFC + surrounding whitespace must collide.
+        left = content
+        right = f"  {normalize('NFD', content)}  "
         base = [
             _item("a", content=left),
             _item("b", content="other"),
@@ -169,6 +170,27 @@ class DomainInvariantPropertyTests(TestCase):
         preview = validate_domain_patch({
             "raw_patch": {"operations": operations},
             "base": Snapshot(items=tuple(base), messages=(_message(1),), revision=1),
+            "user_message": _message(2),
+        })
+        self.assertEqual(preview.rejected_operations[0].reason, "duplicate_item")
+
+    def test_duplicate_nfc_cafe_example(self):
+        preview = validate_domain_patch({
+            "raw_patch": {"operations": [{
+                "op": "add_item",
+                "op_id": "dup",
+                "item": {
+                    "category": "context",
+                    "content": "cafe\u0301",
+                    "source": "ai",
+                    "evidence_ids": ["m2"],
+                },
+            }]},
+            "base": Snapshot(
+                items=(_item("a", content="café"),),
+                messages=(_message(1),),
+                revision=1,
+            ),
             "user_message": _message(2),
         })
         self.assertEqual(preview.rejected_operations[0].reason, "duplicate_item")

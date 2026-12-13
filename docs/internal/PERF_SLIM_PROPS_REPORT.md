@@ -51,8 +51,9 @@ Also hardened `session_wiki` to ignore string notes so typed-only section filter
 | Item | Status |
 |---|---|
 | Dedupe `SESSION` TypeAdapter | Done — import from `session_persistence` |
-| Slim nested `latest_outcome` transcript on persist | Done |
+| Slim nested `latest_outcome` transcript on persist | Done (nested outcome is metadata-only after reload) |
 | Wiki retrieve: lower body once per entry | Done |
+| Signature map multi-owner (corrupt-base parity) | Done — `set[id]` per content key |
 | Remove `PilotHandler` HTTP methods / `PlatformServer` / `BoundedHTTPServer` | Backlog (needs ASGI test migration) |
 | `context_for` JSON cache / `executemany` item sync | Backlog |
 | Correction-flag / NFC property matrix | Backlog (catalogued in INVARIANTS) |

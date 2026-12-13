@@ -222,12 +222,13 @@ def validate_domain_patch(state: DiscoveryGraphState) -> Preview:
     if current is not None:
         messages[current.id] = current
     items = {}
-    signatures: dict[tuple[str, str], str] = {}
+    # key → owners: preserve old any()-scan semantics when base already has duplicates.
+    signatures: dict[tuple[str, str], set[str]] = {}
     for item in base.items:
         if not isinstance(item, RequirementItem):
             raise ValueError("Typed validator requires typed draft items")
         items[item.id] = item
-        signatures[_content_key(item)] = item.id
+        signatures.setdefault(_content_key(item), set()).add(item.id)
     ids = Counter(identifier(row, "op_id") for row in rows)
     targets = Counter(target(row) for row in rows)
     rejected = []
@@ -254,8 +255,8 @@ def validate_domain_patch(state: DiscoveryGraphState) -> Preview:
                     raise OperationError("unknown_item")
                 previous = items[op.item_id]
                 item, kind = revise(op, previous, messages)
-            owner = signatures.get(_content_key(item))
-            if owner is not None and owner != item.id:
+            owners = signatures.get(_content_key(item), set())
+            if any(owner != item.id for owner in owners):
                 raise OperationError("duplicate_item")
         except OperationError as error:
             rejected.append(
@@ -268,9 +269,12 @@ def validate_domain_patch(state: DiscoveryGraphState) -> Preview:
         else:
             if previous is not None:
                 old_key = _content_key(previous)
-                if signatures.get(old_key) == previous.id:
-                    del signatures[old_key]
-            signatures[_content_key(item)] = item.id
+                old_owners = signatures.get(old_key)
+                if old_owners is not None:
+                    old_owners.discard(previous.id)
+                    if not old_owners:
+                        del signatures[old_key]
+            signatures.setdefault(_content_key(item), set()).add(item.id)
             items[item.id] = item
             applied.append(AppliedOperation(op_id=op.op_id, item_id=item.id, kind=kind))
 
