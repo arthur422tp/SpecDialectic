@@ -253,7 +253,7 @@ class ServerGraphCacheTests(unittest.TestCase):
     def test_pilot_compiles_each_strategy_once(self):
         from pathlib import Path
 
-        from discovery.web import PilotServer
+        from discovery.web import PilotRuntime
 
         calls = []
 
@@ -263,16 +263,18 @@ class ServerGraphCacheTests(unittest.TestCase):
 
         with TemporaryDirectory() as directory, patch(
             "discovery.web.build_web_graph", counting,
-        ), PilotServer(
-            ("127.0.0.1", 0), model=object(), trace_dir=Path(directory),
-            origin="http://127.0.0.1:8765", access_code=None, strategy="b",
-        ) as server:
-            server.start_session({})
-            server.start_session({})
+        ):
+            runtime = PilotRuntime(
+                model=object(), trace_dir=Path(directory),
+                origin="http://127.0.0.1:8765", access_code=None, strategy="b",
+            )
+            runtime.start_session({})
+            runtime.start_session({})
             self.assertEqual(calls, ["b"])
             self.assertEqual(
-                {session.strategy for session in server.sessions.values()}, {"b"},
+                {session.strategy for session in runtime.sessions.values()}, {"b"},
             )
+            runtime.close_traces()
 
 
 if __name__ == "__main__":

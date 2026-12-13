@@ -208,6 +208,10 @@ def revise(
     ), kind
 
 
+def _content_key(item: RequirementItem | NewItemFields) -> tuple[str, str]:
+    return item.category, canonical(item.content)
+
+
 def validate_domain_patch(state: DiscoveryGraphState) -> Preview:
     rows = operation_rows(state["raw_patch"])
     base = state["base"]
@@ -218,10 +222,12 @@ def validate_domain_patch(state: DiscoveryGraphState) -> Preview:
     if current is not None:
         messages[current.id] = current
     items = {}
+    signatures: dict[tuple[str, str], str] = {}
     for item in base.items:
         if not isinstance(item, RequirementItem):
             raise ValueError("Typed validator requires typed draft items")
         items[item.id] = item
+        signatures[_content_key(item)] = item.id
     ids = Counter(identifier(row, "op_id") for row in rows)
     targets = Counter(target(row) for row in rows)
     rejected = []
@@ -229,6 +235,7 @@ def validate_domain_patch(state: DiscoveryGraphState) -> Preview:
 
     for index, row in enumerate(rows):
         op_id, item_id = identifier(row, "op_id"), target(row)
+        previous = None
         try:
             if (op_id and ids[op_id] > 1) or (item_id and targets[item_id] > 1):
                 raise OperationError("conflicting_operation")
@@ -245,13 +252,10 @@ def validate_domain_patch(state: DiscoveryGraphState) -> Preview:
             else:
                 if op.item_id not in items:
                     raise OperationError("unknown_item")
-                item, kind = revise(op, items[op.item_id], messages)
-            if any(
-                prior.id != item.id
-                and prior.category == item.category
-                and canonical(prior.content) == canonical(item.content)
-                for prior in items.values()
-            ):
+                previous = items[op.item_id]
+                item, kind = revise(op, previous, messages)
+            owner = signatures.get(_content_key(item))
+            if owner is not None and owner != item.id:
                 raise OperationError("duplicate_item")
         except OperationError as error:
             rejected.append(
@@ -262,6 +266,11 @@ def validate_domain_patch(state: DiscoveryGraphState) -> Preview:
                 RejectedOperation(index=index, op_id=op_id, reason="invalid_operation")
             )
         else:
+            if previous is not None:
+                old_key = _content_key(previous)
+                if signatures.get(old_key) == previous.id:
+                    del signatures[old_key]
+            signatures[_content_key(item)] = item.id
             items[item.id] = item
             applied.append(AppliedOperation(op_id=op.op_id, item_id=item.id, kind=kind))
 

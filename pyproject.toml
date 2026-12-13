@@ -21,6 +21,7 @@ specdialectic-platform-db = "discovery.platform_db:main"
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6,<7",
     "ruff>=0.11,<1",
 ]
 
