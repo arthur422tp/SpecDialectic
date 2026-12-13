@@ -1,0 +1,140 @@
+<h2>規格紙用在三個頁面</h2>
+<p class="subtitle">方向已定。下面是開始、RD 審閱、我的專案。字、線、按鈕跟剛才的探索畫面同一套。文案不變。</p>
+
+<div class="sheet">
+  <figure>
+    <figcaption>開始需求探索</figcaption>
+    <div class="paper entry">
+      <div class="top"><span>SpecDialectic</span><span>需求探索</span></div>
+      <div class="body">
+        <h4>開始需求探索</h4>
+        <p>用你平常的方式描述想做的事。你可以隨時暫停或下載草稿。</p>
+        <p class="quiet">測試會將對話送往模型服務，並保存在測試主機。請只使用已獲授權分享的內容。</p>
+        <label>探索方式<span class="field">快速探索｜邊聊邊更新草稿</span></label>
+        <div class="actions"><span class="send">開始測試</span></div>
+      </div>
+    </div>
+  </figure>
+
+  <figure>
+    <figcaption>RD 審閱</figcaption>
+    <div class="paper">
+      <div class="top"><span>SpecDialectic</span><span>RD 審閱</span></div>
+      <div class="body">
+        <div class="head"><h4>RD 審閱</h4><span class="quiet">版本 3</span></div>
+        <div class="k">送審草稿</div>
+        <p>自選台股、iPhone 推播、每個設定價只提醒一次。</p>
+        <p class="open">行情延遲和授權要由開發團隊查證。</p>
+        <label>技術驗證備註<span class="field tall">已驗證什麼？還有哪些限制或待確認事項？</span></label>
+        <div class="actions"><span>用 AI 整理</span></div>
+        <label>給需求方的回覆<span class="field tall"></span></label>
+        <div class="actions"><span class="send">送出 RD 回覆</span></div>
+      </div>
+    </div>
+  </figure>
+
+  <figure>
+    <figcaption>我的專案</figcaption>
+    <div class="paper">
+      <div class="top"><span>SpecDialectic</span><span>我的專案</span></div>
+      <div class="body">
+        <div class="head"><h4>我的專案與對話</h4><span class="quiet">ada@example.com</span></div>
+        <div class="ledger">
+          <div class="ws">晨星工作室 <span>企業 Wiki</span></div>
+          <div class="proj">到價提醒 <span>專案 Wiki</span></div>
+          <div class="sess"><span>股票到價 · 需求方</span><span>Session Wiki</span></div>
+          <div class="sess"><span>股票到價 · RD</span><span>Session Wiki</span></div>
+          <div class="proj">新增對話</div>
+        </div>
+        <div class="actions"><span>登出</span></div>
+      </div>
+    </div>
+  </figure>
+</div>
+
+<div class="options">
+  <div class="option" data-choice="approve" onclick="toggleSelect(this)">
+    <div class="letter">1</div>
+    <div class="content">
+      <h3>就用這套</h3>
+      <p>三頁都是紙色、襯線標題、細線欄位。主要動作是底線文字，待釐清只有一條暗紅色左邊線。</p>
+    </div>
+  </div>
+  <div class="option" data-choice="adjust" onclick="toggleSelect(this)">
+    <div class="letter">2</div>
+    <div class="content">
+      <h3>某頁還要改</h3>
+      <p>在對話裡告訴我是開始、RD，還是專案列表。</p>
+    </div>
+  </div>
+</div>
+
+<style>
+  .sheet {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+  }
+  figure { margin: 0; }
+  figcaption {
+    font-size: 12px;
+    letter-spacing: .08em;
+    color: var(--text-secondary);
+    margin-bottom: .4rem;
+  }
+  .paper {
+    background: #f3efe4;
+    color: #1c1915;
+    border: 1px solid #cfc6b6;
+    min-height: 420px;
+    font-family: "Iowan Old Style", Palatino, "Songti TC", "PMingLiU", serif;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .paper .top, .paper .quiet, .paper .k, .paper label, .paper .actions, .paper .field, .paper .ws span, .paper .proj span, .paper .sess span {
+    font-family: "Avenir Next", "PingFang TC", sans-serif;
+  }
+  .paper .top {
+    display: flex;
+    justify-content: space-between;
+    padding: 8px 12px;
+    border-bottom: 1px solid #1c1915;
+    font-size: 11px;
+    letter-spacing: .12em;
+  }
+  .paper .body { padding: 14px 14px 12px; }
+  .paper h4 { font-size: 22px; font-weight: 500; line-height: 1.25; margin: 0; }
+  .paper .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .paper p { margin: 8px 0 0; }
+  .paper .quiet { color: #6e665c; font-size: 12px; }
+  .paper .k { margin-top: 14px; font-size: 11px; letter-spacing: .08em; color: #6e665c; }
+  .paper label { display: block; margin-top: 14px; font-size: 12px; }
+  .paper .field {
+    display: block;
+    margin-top: 4px;
+    border-bottom: 1px solid #1c1915;
+    padding: 6px 0;
+    color: #6e665c;
+    font-size: 13px;
+  }
+  .paper .field.tall { min-height: 2.4rem; }
+  .paper .actions { display: flex; justify-content: flex-end; gap: 14px; margin-top: 12px; font-size: 13px; }
+  .paper .send { border-bottom: 1px solid #1c1915; }
+  .paper .open { box-shadow: inset 2px 0 0 #8c3a32; padding-left: 8px; }
+  .ledger { margin-top: 12px; border-top: 1px solid #e3dacb; }
+  .ws, .proj, .sess {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 0;
+    border-bottom: 1px solid #e3dacb;
+  }
+  .ws { font-size: 15px; }
+  .proj { padding-left: 10px; }
+  .sess { padding-left: 20px; font-size: 12.5px; }
+  .ws span, .proj span, .sess span:last-child { font-size: 12px; color: #6e665c; }
+  @media (max-width: 980px) {
+    .sheet { grid-template-columns: 1fr; }
+  }
+</style>

@@ -1,0 +1,216 @@
+<h2>探索畫面要改成哪一種</h2>
+<p class="subtitle">三頁共用同一套字、顏色與按鈕。文案與流程維持現況。點一個方向。我建議 A。</p>
+
+<div class="options">
+  <div class="option" data-choice="spec-sheet" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content">
+      <h3>規格紙</h3>
+      <p>草稿用襯線排成一份文件。對話是左側的訪談紀錄，跟文件同一種墨色。送出是文字，不是色塊。</p>
+      <div class="stage dir-a" aria-hidden="true">
+        <div class="top"><span>SpecDialectic</span><span>需求探索</span></div>
+        <div class="talk">
+          <div class="head">探索對話<span>探索中</span></div>
+          <div class="who">你</div>
+          <p>我想做一個股票到價提醒。</p>
+          <div class="who">需求助手</div>
+          <p>第一版要支援哪些市場？到價之後要不要重複提醒？</p>
+          <div class="who">你</div>
+          <p>先做自選台股。每個設定價只提醒一次，用 iPhone 推播。</p>
+          <div class="ask"><span>你的訊息</span><span class="send">送出</span></div>
+        </div>
+        <div class="doc">
+          <h4>需求草稿</h4>
+          <div class="rev">版本 3</div>
+          <div class="sec"><b>問題</b><span>自選股到價時，人常常不在看盤。</span></div>
+          <div class="sec"><b>需求、範圍與驗收</b><span>自選台股、iPhone 推播、每個設定價只提醒一次。<em>待確認 · 待驗證 · 負責驗證：開發團隊</em></span></div>
+          <div class="sec open"><b>待釐清問題</b><span>行情延遲和授權要由開發團隊查證。<em>待驗證 · 負責驗證：開發團隊</em></span></div>
+          <div class="foot"><span>下載 Markdown</span><span>交給 RD</span></div>
+        </div>
+      </div>
+      <p class="trade">草稿變成閱讀主體。對話比較像會議紀錄。登入、專案與 RD 審閱會跟著變成同一種紙面。</p>
+    </div>
+  </div>
+
+  <div class="option" data-choice="ledger" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content">
+      <h3>紀錄台</h3>
+      <p>整頁是一張有格線的工作表。左邊是發言紀錄，右邊是草稿欄位。狀態寫在字裡，按鈕是方的。</p>
+      <div class="stage dir-b" aria-hidden="true">
+        <div class="top"><span>SpecDialectic</span><span>需求探索</span><span>探索中</span></div>
+        <div class="talk">
+          <div class="row"><b>你</b><span>我想做一個股票到價提醒。</span></div>
+          <div class="row"><b>需求助手</b><span>第一版要支援哪些市場？到價之後要不要重複提醒？</span></div>
+          <div class="row"><b>你</b><span>先做自選台股。每個設定價只提醒一次，用 iPhone 推播。</span></div>
+          <div class="composer"><span class="field">你想解決什麼問題？</span><span class="go">送出</span></div>
+        </div>
+        <div class="doc">
+          <div class="dochead"><span>需求草稿</span><span>版本 3</span></div>
+          <div class="line"><b>問題</b><span>自選股到價時，人常常不在看盤。</span></div>
+          <div class="line"><b>需求、範圍與驗收</b><span>自選台股、iPhone 推播、每個設定價只提醒一次。</span></div>
+          <div class="line"><b>待釐清問題</b><span>行情延遲和授權要由開發團隊查證。<em class="flag">待驗證 · 開發團隊</em></span></div>
+          <div class="foot"><i>暫停</i><i>下載 Markdown</i><i>交給 RD</i></div>
+        </div>
+      </div>
+      <p class="trade">一屏能掃到較多條目。長句子會被欄位擠住。三頁都會變成同一種格線與方按鈕。</p>
+    </div>
+  </div>
+
+  <div class="option" data-choice="margin" onclick="toggleSelect(this)">
+    <div class="letter">C</div>
+    <div class="content">
+      <h3>窄欄草稿</h3>
+      <p>這一輪的問題用大字當標題，先前的話縮成小字。草稿放在右側窄欄，像頁緣的註記。</p>
+      <div class="stage dir-c" aria-hidden="true">
+        <div class="talk">
+          <div class="brand">SpecDialectic · 需求探索</div>
+          <p class="earlier">你：我想做一個股票到價提醒。先做自選台股，每個設定價只提醒一次。</p>
+          <p class="q">第一版要支援哪些市場？到價之後要不要重複提醒？</p>
+          <div class="field">你想解決什麼問題？</div>
+          <div class="rowbtns"><span>暫停</span><span class="send">送出</span></div>
+        </div>
+        <aside>
+          <div class="kicker">需求草稿 · 版本 3</div>
+          <div class="k">問題</div>
+          <p>自選股到價時，人常常不在看盤。</p>
+          <div class="k">需求、範圍與驗收</div>
+          <p>自選台股、iPhone 推播、每個設定價只提醒一次。</p>
+          <div class="k">待釐清問題</div>
+          <p class="open">行情延遲和授權要由開發團隊查證。</p>
+          <div class="foot"><span>下載 Markdown</span><span>交給 RD</span></div>
+        </aside>
+      </div>
+      <p class="trade">當前問題最清楚。草稿變短註，長規格要沿著窄欄往下讀。適合邊聊邊看重點。</p>
+    </div>
+  </div>
+</div>
+
+<style>
+  .trade { margin-top: .7rem !important; }
+  .stage {
+    margin-top: .85rem;
+    min-height: 390px;
+    overflow: hidden;
+    text-align: left;
+  }
+  .stage p { color: inherit !important; font-size: inherit !important; }
+
+  .dir-a {
+    background: #f3efe4;
+    color: #1c1915;
+    font-family: "Iowan Old Style", Palatino, "Songti TC", "PMingLiU", serif;
+    border: 1px solid #cfc6b6;
+    display: grid;
+    grid-template-columns: 0.92fr 1.08fr;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .dir-a .top, .dir-a .head, .dir-a .who, .dir-a .rev, .dir-a .ask, .dir-a .foot, .dir-a em {
+    font-family: "Avenir Next", "PingFang TC", sans-serif;
+    font-style: normal;
+  }
+  .dir-a .top {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: space-between;
+    padding: 9px 14px;
+    border-bottom: 1px solid #1c1915;
+    font-size: 11px;
+    letter-spacing: .12em;
+  }
+  .dir-a .talk, .dir-a .doc { padding: 12px 14px 10px; }
+  .dir-a .talk { border-right: 1px solid #e3dacb; display: flex; flex-direction: column; }
+  .dir-a .head, .dir-a .ask, .dir-a .foot { display: flex; justify-content: space-between; }
+  .dir-a .head { font-size: 12px; letter-spacing: .04em; }
+  .dir-a .who { margin-top: 10px; font-size: 10px; letter-spacing: .14em; color: #6e665c; }
+  .dir-a .talk p { margin: 2px 0 0; }
+  .dir-a h4 { font-size: 22px; font-weight: 500; line-height: 1.2; }
+  .dir-a .rev { font-size: 11px; color: #6e665c; margin-top: 2px; }
+  .dir-a .sec { margin-top: 11px; display: grid; grid-template-columns: 6.4rem 1fr; gap: 8px; }
+  .dir-a .sec b { font-weight: 500; font-size: 12px; }
+  .dir-a em { display: block; margin-top: 3px; color: #6e665c; font-size: 11px; }
+  .dir-a .open { box-shadow: inset 2px 0 0 #8c3a32; padding-left: 8px; }
+  .dir-a .ask { margin-top: auto; padding-top: 10px; border-top: 1px solid #e3dacb; font-size: 12px; }
+  .dir-a .send { border-bottom: 1px solid #1c1915; }
+  .dir-a .foot { margin-top: 14px; font-size: 12px; }
+
+  .dir-b {
+    background: #f6f5f1;
+    color: #171717;
+    font-family: "Avenir Next", "PingFang TC", sans-serif;
+    border: 1px solid #171717;
+    display: grid;
+    grid-template-columns: 1.05fr .95fr;
+    font-size: 12.5px;
+    line-height: 1.4;
+  }
+  .dir-b .top {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 14px;
+    padding: 7px 10px;
+    border-bottom: 1px solid #171717;
+    font-size: 11px;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+  }
+  .dir-b .top span:last-child { margin-left: auto; letter-spacing: 0; text-transform: none; }
+  .dir-b .talk { border-right: 1px solid #171717; display: flex; flex-direction: column; }
+  .dir-b .row, .dir-b .line {
+    display: grid;
+    grid-template-columns: 4.6rem 1fr;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid #d4d0c6;
+  }
+  .dir-b .line { grid-template-columns: 6.6rem 1fr; }
+  .dir-b b { font-weight: 600; font-size: 11px; }
+  .dir-b .composer { margin-top: auto; display: flex; border-top: 1px solid #171717; }
+  .dir-b .field { flex: 1; padding: 8px 10px; color: #8b877e; }
+  .dir-b .go { background: #171717; color: #f6f5f1; padding: 8px 12px; }
+  .dir-b .dochead, .dir-b .foot { display: flex; justify-content: space-between; padding: 8px 10px; }
+  .dir-b .dochead { border-bottom: 1px solid #171717; font-weight: 600; }
+  .dir-b .flag { color: #8a4b12; font-style: normal; font-size: 11px; }
+  .dir-b .foot { gap: 6px; justify-content: flex-start; }
+  .dir-b .foot i { font-style: normal; border: 1px solid #171717; padding: 2px 6px; }
+
+  .dir-c {
+    background: #fbfbfa;
+    color: #222;
+    font-family: "PingFang TC", "Hiragino Sans CNS", sans-serif;
+    border: 1px solid #e4e4e2;
+    display: grid;
+    grid-template-columns: 1.4fr .72fr;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .dir-c .talk { padding: 16px 18px 12px; display: flex; flex-direction: column; }
+  .dir-c .brand { font-size: 11px; letter-spacing: .08em; color: #777; }
+  .dir-c .earlier { margin-top: 16px; color: #8a8a8a !important; font-size: 12px !important; }
+  .dir-c .q {
+    font-family: "Songti TC", "PMingLiU", serif;
+    font-size: 22px;
+    line-height: 1.35;
+    margin: 8px 0 0;
+  }
+  .dir-c .field { margin-top: auto; border-bottom: 1px solid #222; padding: 8px 0; color: #9a9a9a; }
+  .dir-c .rowbtns { display: flex; justify-content: space-between; margin-top: 8px; font-size: 12px; }
+  .dir-c .send { border-bottom: 1px solid #222; }
+  .dir-c aside {
+    border-left: 1px solid #e4e4e2;
+    padding: 16px 14px;
+    font-family: "Songti TC", "PMingLiU", serif;
+    font-size: 12.5px;
+  }
+  .dir-c .kicker, .dir-c .k, .dir-c .foot {
+    font-family: "PingFang TC", sans-serif;
+    letter-spacing: .08em;
+    color: #777;
+    font-size: 10px;
+  }
+  .dir-c .k { margin-top: 12px; }
+  .dir-c aside p { margin-top: 3px; }
+  .dir-c .open { box-shadow: inset 2px 0 0 #8c3a32; padding-left: 7px; }
+  .dir-c .foot { display: flex; justify-content: space-between; margin-top: 16px; letter-spacing: 0; font-size: 12px; color: #222; }
+</style>
