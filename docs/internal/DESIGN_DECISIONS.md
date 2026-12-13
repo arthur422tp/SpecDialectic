@@ -41,7 +41,9 @@
 | DD-029 | Turn-local interrupt ≠ long-running session run; checkpoint is execution-only | accepted — phase 3; ARCHITECTURE §2 |
 | DD-030 | SSE transport ≠ business commit; authoritative view is `done` / JSON response | accepted — phase 4; ARCHITECTURE §2, §5 |
 | DD-031 | Committed conversation rows authoritative in `discovery_messages`; `state_schema_version` separate from CAS `state_version` | accepted — ARCHITECTURE §6.1; DEVELOPMENT platform persistence |
-| DD-032 | Committed question_events authoritative in `discovery_question_events`; schema 3; items remain in session jsonb this batch | accepted — ARCHITECTURE §6.1; DEVELOPMENT platform persistence |
+| DD-032 | Committed question_events authoritative in `discovery_question_events`; schema 3; items later moved by DD-033 | accepted — ARCHITECTURE §6.1; DEVELOPMENT platform persistence |
+| DD-033 | Current-draft RequirementItem rows authoritative in `discovery_items` (replace-set sync); string notes may remain in session jsonb; schema 4; not full item history | accepted — ARCHITECTURE §6.1; DEVELOPMENT platform persistence |
+| DD-034 | Freeze P0b／P0c／P1 product expansion and further state-blob table splits until M2 human／blind-RD evidence; engineering hygiene already landed may finish | accepted — SPEC §5／§10; IMPLEMENTATION_PLAN §4; M2_EVIDENCE_RUNBOOK |
 
 ## 2. Open decisions
 
