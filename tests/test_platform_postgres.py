@@ -62,7 +62,7 @@ class PlatformPostgresTests(unittest.TestCase):
                      AND column_name = 'state_schema_version'"""
             ).fetchone()
             self.assertIsNotNone(default_row)
-            self.assertRegex(default_row["column_default"] or "", r"\b3\b")
+            self.assertRegex(default_row["column_default"] or "", r"\b4\b")
             exists = db.execute(
                 """SELECT 1 FROM information_schema.tables
                    WHERE table_name = 'discovery_messages'"""
@@ -73,6 +73,11 @@ class PlatformPostgresTests(unittest.TestCase):
                    WHERE table_name = 'discovery_question_events'"""
             ).fetchone()
             self.assertIsNotNone(events_table)
+            items_table = db.execute(
+                """SELECT 1 FROM information_schema.tables
+                   WHERE table_name = 'discovery_items'"""
+            ).fetchone()
+            self.assertIsNotNone(items_table)
 
     def exercise_platform(self):
         migrate()

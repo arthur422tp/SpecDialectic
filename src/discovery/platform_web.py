@@ -38,6 +38,7 @@ from .rd_review import Handoff, build_rd_reply_graph, review_text
 from .session_persistence import (
     STATE_SCHEMA_VERSION,
     UnsupportedStateSchema,
+    fetch_item_rows,
     fetch_message_rows,
     fetch_question_event_rows,
     hydrate_session,
@@ -47,6 +48,7 @@ from .session_persistence import (
     new_question_events,
     require_state_schema,
     session_state_for_persist,
+    sync_items,
 )
 from .settings_crypto import decrypt_model_settings, encrypt_model_settings
 from .state import Session
@@ -65,15 +67,22 @@ SESSION = TypeAdapter(Session)
 DUMMY_PASSWORD_HASH = password_hash(secrets.token_hex(32))
 
 
-def restore_state(row, message_rows=(), question_event_rows=()):
+def restore_state(row, message_rows=(), question_event_rows=(), item_rows=()):
     require_state_schema(row)
     session = SESSION.validate_python(row["state"]) if row["state"] is not None else Session()
-    # Ignore any residual jsonb messages/events; table rows win.
+    # Ignore residual jsonb messages/events/typed items; table rows win.
+    # String notes in snapshot.items remain and append after typed hydrate.
+    notes = tuple(item for item in session.snapshot.items if isinstance(item, str))
     session = replace(
         session,
-        snapshot=replace(session.snapshot, messages=(), question_events=()),
+        snapshot=replace(
+            session.snapshot,
+            messages=(),
+            question_events=(),
+            items=notes,
+        ),
     )
-    return hydrate_session(session, message_rows, question_event_rows)
+    return hydrate_session(session, message_rows, question_event_rows, item_rows)
 
 
 def load_session(db, row):
@@ -81,6 +90,7 @@ def load_session(db, row):
         row,
         fetch_message_rows(db, row["id"]),
         fetch_question_event_rows(db, row["id"]),
+        fetch_item_rows(db, row["id"]),
     )
 
 
@@ -698,6 +708,7 @@ class PlatformHandler(HealthHandler):
                     new_question_events(before_events, after_events),
                     start_sequence=len(before_events),
                 )
+                sync_items(db, session_id, after.items)
                 if command.get("action") == "review_decision":
                     db.execute("UPDATE handoffs SET decision = %s WHERE session_id = %s",
                                (pilot.handoff.decision, session_id))

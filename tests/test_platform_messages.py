@@ -16,6 +16,11 @@ MIGRATION_009 = (
     / "migrations"
     / "009_question_events_and_schema_version.sql"
 )
+MIGRATION_010 = (
+    Path(__file__).resolve().parents[1]
+    / "migrations"
+    / "010_items_and_schema_version.sql"
+)
 
 
 class FakeResult:
@@ -49,6 +54,12 @@ class FakeDb:
                 "id": "qe1", "turn_id": "t", "message_id": "m1", "text": "why?",
                 "target_item_id": None, "sequence": 0,
             }])
+        if "FROM discovery_items" in sql:
+            return FakeResult(rows=[{
+                "id": "i1", "category": "requirement", "content": "counts",
+                "source": "human", "stance": "proposed", "verification": "not_applicable",
+                "revision": 1, "payload": {"evidence_ids": ["m1"]}, "sequence": 0,
+            }])
         if sql.strip().startswith("UPDATE discovery_sessions"):
             return FakeResult(rowcount=self.rowcount_for_update)
         return FakeResult()
@@ -69,6 +80,14 @@ class Migration009InvariantTests(unittest.TestCase):
         self.assertIn("discovery_question_events", sql)
         self.assertIn("state_schema_version = 3", sql)
         self.assertIn("ordinality - 1", sql)
+
+
+class Migration010InvariantTests(unittest.TestCase):
+    def test_migration_creates_items_table_and_schema_v4(self):
+        sql = MIGRATION_010.read_text(encoding="utf-8")
+        self.assertIn("discovery_items", sql)
+        self.assertIn("state_schema_version = 4", sql)
+        self.assertIn("jsonb_typeof(item.elem) = 'object'", sql)
 
 
 class CreateSessionSchemaVersionTests(unittest.TestCase):
@@ -135,6 +154,20 @@ class LoadSessionTests(unittest.TestCase):
         session = load_session(db, row)
         self.assertEqual(session.snapshot.question_events[0].id, "qe1")
         self.assertTrue(any("discovery_question_events" in s for s in db.statements))
+
+    def test_load_session_hydrates_items(self):
+        from discovery.platform_web import load_session
+
+        db = FakeDb()
+        row = {
+            "id": "11111111-1111-1111-1111-111111111111",
+            "state_version": 1,
+            "state_schema_version": STATE_SCHEMA_VERSION,
+            "state": None,
+        }
+        session = load_session(db, row)
+        self.assertEqual(session.snapshot.items[0].id, "i1")
+        self.assertTrue(any("discovery_items" in s for s in db.statements))
 
 
 class CommitMessagesTests(unittest.TestCase):
@@ -253,6 +286,52 @@ class CasSchemaVersionTests(unittest.TestCase):
         self.assertEqual(insert_params[1], "qe-new")
         self.assertEqual(insert_params[6], 0)
 
+    def test_explore_commit_syncs_items(self):
+        from unittest.mock import patch
+
+        from discovery.domain import RequirementItem
+
+        user = uuid4()
+        session_id = uuid4()
+        row = {
+            "id": session_id, "strategy": "b", "rd_id": uuid4(), "project_id": uuid4(),
+            "requester_id": user, "state_version": 1, "state_schema_version": STATE_SCHEMA_VERSION,
+            "state": None, "title": "t",
+        }
+        db = self._explore_db(row)
+        handler, server = self._handler()
+        item = RequirementItem(
+            id="item-1",
+            category="requirement",
+            content="daily counts",
+            source="human",
+            evidence_ids=("m1",),
+            stance="proposed",
+        )
+
+        def add_item(pilot, _command, retrieve=None):
+            current = pilot.graph.export_session(pilot.id)
+            pilot.graph.restore_session(
+                pilot.id,
+                replace(
+                    current,
+                    snapshot=replace(current.snapshot, items=(item, "note")),
+                ),
+            )
+
+        with patch("discovery.platform_web.PilotSession.apply", add_item), server:
+            status, _payload, _headers = handler.session_action(
+                db, row, user, "explore", {"command": {"action": "pause"}},
+            )
+        self.assertEqual(status, 200)
+        self.assertTrue(any("DELETE FROM discovery_items" in sql for sql in db.statements))
+        self.assertTrue(any("INSERT INTO discovery_items" in sql for sql in db.statements))
+        persisted = next(
+            p[0].obj for s, p in zip(db.statements, db.params)
+            if s and "UPDATE discovery_sessions" in s
+        )
+        self.assertEqual(persisted["snapshot"]["items"], ["note"])
+
     def test_cas_conflict_skips_message_insert(self):
         from unittest.mock import patch
 
@@ -273,6 +352,8 @@ class CasSchemaVersionTests(unittest.TestCase):
         self.assertTrue(db.rolled_back)
         self.assertFalse(any("INSERT INTO discovery_messages" in sql for sql in db.statements))
         self.assertFalse(any("INSERT INTO discovery_question_events" in sql for sql in db.statements))
+        self.assertFalse(any("DELETE FROM discovery_items" in sql for sql in db.statements))
+        self.assertFalse(any("INSERT INTO discovery_items" in sql for sql in db.statements))
 
 
 class SchemaErrorMappingTests(unittest.TestCase):

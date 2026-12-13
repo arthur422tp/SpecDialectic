@@ -1,4 +1,4 @@
-"""Persist discovery Session blobs and append-only message rows."""
+"""Persist discovery Session blobs and append-only message / event / item rows."""
 
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
@@ -6,11 +6,15 @@ from dataclasses import replace
 from psycopg.types.json import Jsonb
 from pydantic import TypeAdapter
 
+from .domain import RequirementItem
 from .public_lookup import PublicSource
 from .state import Message, QuestionEvent, Session
 
-STATE_SCHEMA_VERSION = 3
+STATE_SCHEMA_VERSION = 4
 SESSION = TypeAdapter(Session)
+ITEM_COLUMN_KEYS = frozenset({
+    "id", "category", "content", "source", "stance", "verification", "revision",
+})
 
 
 class UnsupportedStateSchema(ValueError):
@@ -64,16 +68,51 @@ def question_events_from_rows(rows: Iterable[Mapping]) -> tuple[QuestionEvent, .
     )
 
 
+def items_from_rows(rows: Iterable[Mapping]) -> tuple[RequirementItem, ...]:
+    ordered = sorted(rows, key=lambda row: int(row["sequence"]))
+    items = []
+    for row in ordered:
+        payload = dict(row.get("payload") or {})
+        data = {
+            "id": row["id"],
+            "category": row["category"],
+            "content": row["content"],
+            "source": row["source"],
+            "stance": row["stance"],
+            "verification": row["verification"],
+            "revision": int(row["revision"]),
+            **payload,
+        }
+        items.append(RequirementItem.model_validate(data))
+    return tuple(items)
+
+
+def item_notes(items: Iterable[RequirementItem | str]) -> tuple[str, ...]:
+    return tuple(item for item in items if isinstance(item, str))
+
+
+def typed_items(items: Iterable[RequirementItem | str]) -> tuple[RequirementItem, ...]:
+    return tuple(item for item in items if isinstance(item, RequirementItem))
+
+
 def hydrate_session(
     session: Session,
     message_rows: Iterable[Mapping] = (),
     question_event_rows: Iterable[Mapping] = (),
+    item_rows: Iterable[Mapping] = (),
 ) -> Session:
     messages = messages_from_rows(message_rows)
     events = question_events_from_rows(question_event_rows)
+    notes = item_notes(session.snapshot.items)
+    items = items_from_rows(item_rows) + notes
     return replace(
         session,
-        snapshot=replace(session.snapshot, messages=messages, question_events=events),
+        snapshot=replace(
+            session.snapshot,
+            messages=messages,
+            question_events=events,
+            items=items,
+        ),
     )
 
 
@@ -82,6 +121,7 @@ def session_state_for_persist(session: Session) -> dict:
     snapshot = dict(payload.get("snapshot") or {})
     snapshot["messages"] = []
     snapshot["question_events"] = []
+    snapshot["items"] = list(item_notes(session.snapshot.items))
     payload["snapshot"] = snapshot
     return payload
 
@@ -154,5 +194,41 @@ def insert_question_events(
                 event.text,
                 event.target_item_id,
                 start_sequence + offset,
+            ),
+        )
+
+
+def fetch_item_rows(db, session_id):
+    result = db.execute(
+        """SELECT id, category, content, source, stance, verification, revision,
+                  payload, sequence
+           FROM discovery_items WHERE session_id = %s ORDER BY sequence""",
+        (session_id,),
+    )
+    return list(result.fetchall())
+
+
+def sync_items(db, session_id, items) -> None:
+    typed = typed_items(items)
+    db.execute("DELETE FROM discovery_items WHERE session_id = %s", (session_id,))
+    for sequence, item in enumerate(typed):
+        dumped = item.model_dump(mode="json")
+        payload = {key: value for key, value in dumped.items() if key not in ITEM_COLUMN_KEYS}
+        db.execute(
+            """INSERT INTO discovery_items
+               (session_id, id, category, content, source, stance, verification,
+                revision, payload, sequence)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            (
+                session_id,
+                dumped["id"],
+                dumped["category"],
+                dumped["content"],
+                dumped["source"],
+                dumped["stance"],
+                dumped["verification"],
+                dumped["revision"],
+                Jsonb(payload),
+                sequence,
             ),
         )

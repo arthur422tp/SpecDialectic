@@ -2,16 +2,19 @@
 
 import unittest
 
+from discovery.domain import RequirementItem
 from discovery.session_persistence import (
     STATE_SCHEMA_VERSION,
     UnsupportedStateSchema,
     hydrate_session,
+    items_from_rows,
     messages_from_rows,
     new_messages,
     new_question_events,
     question_events_from_rows,
     require_state_schema,
     session_state_for_persist,
+    sync_items,
 )
 from discovery.state import Message, QuestionEvent, Session, Snapshot
 
@@ -22,7 +25,7 @@ class RequireStateSchemaTests(unittest.TestCase):
 
     def test_too_old(self):
         with self.assertRaises(UnsupportedStateSchema) as ctx:
-            require_state_schema({"state_schema_version": 2})
+            require_state_schema({"state_schema_version": 3})
         self.assertEqual(ctx.exception.code, "too_old")
 
     def test_too_new(self):
@@ -32,7 +35,7 @@ class RequireStateSchemaTests(unittest.TestCase):
 
     def test_invalid_type(self):
         with self.assertRaises(UnsupportedStateSchema) as ctx:
-            require_state_schema({"state_schema_version": "3"})
+            require_state_schema({"state_schema_version": "4"})
         self.assertEqual(ctx.exception.code, "invalid")
 
 
@@ -125,6 +128,77 @@ class QuestionEventRoundTripTests(unittest.TestCase):
             QuestionEvent("b", "t", "m2", "two", "item-1"),
         )
         self.assertEqual([e.id for e in new_question_events(before, after)], ["b"])
+
+
+class ItemRoundTripTests(unittest.TestCase):
+    def _item(self, item_id="i1", content="need daily counts"):
+        return RequirementItem(
+            id=item_id,
+            category="requirement",
+            content=content,
+            source="human",
+            evidence_ids=("m1",),
+            stance="proposed",
+            revision=2,
+        )
+
+    def test_items_from_rows_orders_by_sequence(self):
+        rows = [
+            {
+                "id": "b", "category": "constraint", "content": "second",
+                "source": "ai", "stance": "exploring", "verification": "not_applicable",
+                "revision": 1, "payload": {"evidence_ids": ["m2"]}, "sequence": 1,
+            },
+            {
+                "id": "a", "category": "requirement", "content": "first",
+                "source": "human", "stance": "proposed", "verification": "not_applicable",
+                "revision": 2, "payload": {"evidence_ids": ["m1"]}, "sequence": 0,
+            },
+        ]
+        items = items_from_rows(rows)
+        self.assertEqual([item.id for item in items], ["a", "b"])
+        self.assertEqual(items[0].evidence_ids, ("m1",))
+
+    def test_hydrate_typed_items_then_notes(self):
+        session = Session(snapshot=Snapshot(items=("keep note", self._item("old"))))
+        rows = [{
+            "id": "n", "category": "objective", "content": "new",
+            "source": "ai", "stance": "not_applicable", "verification": "not_applicable",
+            "revision": 1, "payload": {"evidence_ids": ["m1"]}, "sequence": 0,
+        }]
+        out = hydrate_session(session, item_rows=rows)
+        self.assertEqual(len(out.snapshot.items), 2)
+        self.assertEqual(out.snapshot.items[0].id, "n")
+        self.assertEqual(out.snapshot.items[1], "keep note")
+
+    def test_persist_keeps_only_string_notes(self):
+        session = Session(snapshot=Snapshot(
+            items=(self._item(), "operator note"),
+            messages=(Message("m1", "user", "hello", sequence=0),),
+            revision=3,
+        ))
+        payload = session_state_for_persist(session)
+        self.assertEqual(payload["snapshot"]["items"], ["operator note"])
+        self.assertEqual(payload["snapshot"]["messages"], [])
+        self.assertEqual(payload["snapshot"]["revision"], 3)
+
+    def test_sync_items_replace_set(self):
+        class FakeDb:
+            def __init__(self):
+                self.statements = []
+                self.params = []
+
+            def execute(self, sql, params=None):
+                self.statements.append(sql)
+                self.params.append(params)
+
+        db = FakeDb()
+        sync_items(db, "11111111-1111-1111-1111-111111111111", (self._item(), "note"))
+        self.assertTrue(any("DELETE FROM discovery_items" in sql for sql in db.statements))
+        inserts = [p for s, p in zip(db.statements, db.params) if "INSERT INTO discovery_items" in s]
+        self.assertEqual(len(inserts), 1)
+        self.assertEqual(inserts[0][1], "i1")
+        self.assertEqual(inserts[0][9], 0)
 
 
 if __name__ == "__main__":
