@@ -97,6 +97,10 @@ HTTPS with an access code, verify it from a participant device, and rehearse a
 full B+R session. Document the provider and trace access and retention for the
 pilot. Human RD calibration and the measured-run freeze remain pending.
 
+**Feature freeze (DD-034):** Do not start P0b／P0c／P1 product work or further
+state-blob table splits until M2 evidence and an explicit phase decision exist.
+Operational checklist: [M2_EVIDENCE_RUNBOOK.md](./M2_EVIDENCE_RUNBOOK.md).
+
 ## 5. Open prerequisites and limits
 
 Actual provider/model/version, prompts, data consent and storage, fixtures, practical thresholds, reviewer rubric, cost limits, recruitment and human annotators remain open. No schedule or empirical result promised. Project Wiki remains a P1 target, and workspace-wide Wiki remains unscheduled. Formal gates and version semantics remain in ROADMAP. This v1.1.0 plan reconstructs v1.0.0 from accessible source and adds topology-first sequencing and real pilot.

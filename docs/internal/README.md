@@ -15,6 +15,7 @@
 |---|---|
 | [DESIGN_DECISIONS.md](./DESIGN_DECISIONS.md) | Decision index, tradeoffs and unresolved choices |
 | [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md) | M0–M2 tasks and optional M3 |
+| [M2_EVIDENCE_RUNBOOK.md](./M2_EVIDENCE_RUNBOOK.md) | M2 freeze／HTTPS pilot／recruitment checklist (DD-034) |
 | [ROADMAP.md](./ROADMAP.md) | Deferred phase design (P0b+) |
 | [EVALUATION.md](./EVALUATION.md) | Experiments, metrics and decisions |
 | [QUESTION_PLANNER.md](./QUESTION_PLANNER.md) | Decision-guided actions, convergence Reviewer, optional filters |
