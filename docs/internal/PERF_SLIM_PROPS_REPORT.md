@@ -46,7 +46,18 @@ See [INVARIANTS.md](./INVARIANTS.md). “Proof” = Hypothesis／unittest counte
 
 Also hardened `session_wiki` to ignore string notes so typed-only section filters cannot AttributeError.
 
-## 5. Verification commands
+## 5. Follow-ups from exploration (this PR continuation)
+
+| Item | Status |
+|---|---|
+| Dedupe `SESSION` TypeAdapter | Done — import from `session_persistence` |
+| Slim nested `latest_outcome` transcript on persist | Done |
+| Wiki retrieve: lower body once per entry | Done |
+| Remove `PilotHandler` HTTP methods / `PlatformServer` / `BoundedHTTPServer` | Backlog (needs ASGI test migration) |
+| `context_for` JSON cache / `executemany` item sync | Backlog |
+| Correction-flag / NFC property matrix | Backlog (catalogued in INVARIANTS) |
+
+## 6. Verification commands
 
 ```sh
 uv run python -m unittest discover -s tests

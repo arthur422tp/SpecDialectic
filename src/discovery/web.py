@@ -234,7 +234,7 @@ class PilotSession:
 
 
 class PilotRuntime:
-    """Session maps, model, and origin shared by the stdlib server and FastAPI."""
+    """Session maps, model, and origin shared by the FastAPI pilot app."""
 
     def __init__(self, *, model, trace_dir, origin, access_code, lookup=None, strategy="b"):
         if strategy not in ("b", "br"):

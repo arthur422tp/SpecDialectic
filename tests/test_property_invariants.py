@@ -217,6 +217,35 @@ class DomainInvariantPropertyTests(TestCase):
         })
         self.assertEqual(preview.rejected_operations[0].reason, "invalid_evidence")
 
+    def test_verification_na_forbids_owner(self):
+        item = _item(
+            "x",
+            category="context",
+            content="Need X",
+            source="ai",
+            evidence=("m1",),
+            verification="not_applicable",
+            verification_owner="rd",
+        )
+        with self.assertRaises(OperationError) as ctx:
+            check_fields(item, {"m1": _message(1)})
+        self.assertEqual(ctx.exception.detail, "verification_owner_mismatch")
+
+    def test_reported_verified_requires_evidence(self):
+        item = _item(
+            "x",
+            category="context",
+            content="Need X",
+            source="human",
+            evidence=("m1",),
+            verification="reported_verified",
+            verification_owner="rd",
+            verification_evidence=(),
+        )
+        with self.assertRaises(OperationError) as ctx:
+            check_fields(item, {"m1": _message(1)})
+        self.assertEqual(ctx.exception.detail, "verification_evidence_mismatch")
+
 
 class HighWaterInvariantTests(TestCase):
     """Invariant: human stance / reported verification need newer evidence support."""
