@@ -116,13 +116,37 @@ def hydrate_session(
     )
 
 
+def _slim_snapshot_blob(snapshot: dict, *, notes: list[str] | None = None) -> dict:
+    slim = dict(snapshot)
+    slim["messages"] = []
+    slim["question_events"] = []
+    if notes is not None:
+        slim["items"] = notes
+    elif "items" in slim:
+        slim["items"] = [
+            item for item in (slim.get("items") or []) if isinstance(item, str)
+        ]
+    return slim
+
+
 def session_state_for_persist(session: Session) -> dict:
+    """Dump Session for CAS jsonb: strip table-backed lists and nested transcripts.
+
+    Nested ``latest_outcome.snapshot`` keeps metadata only (no messages/events/
+    typed items); ``model_attempts`` are cleared. Reload must hydrate draft
+    state from the top-level snapshot plus table rows, not from nested outcome.
+    """
     payload = SESSION.dump_python(session, mode="json")
-    snapshot = dict(payload.get("snapshot") or {})
-    snapshot["messages"] = []
-    snapshot["question_events"] = []
-    snapshot["items"] = list(item_notes(session.snapshot.items))
-    payload["snapshot"] = snapshot
+    payload["snapshot"] = _slim_snapshot_blob(
+        dict(payload.get("snapshot") or {}),
+        notes=list(item_notes(session.snapshot.items)),
+    )
+    outcome = payload.get("latest_outcome")
+    if isinstance(outcome, dict) and isinstance(outcome.get("snapshot"), dict):
+        outcome = dict(outcome)
+        outcome["snapshot"] = _slim_snapshot_blob(outcome["snapshot"])
+        outcome["model_attempts"] = []
+        payload["latest_outcome"] = outcome
     return payload
 
 

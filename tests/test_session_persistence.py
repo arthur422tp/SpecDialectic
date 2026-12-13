@@ -74,6 +74,29 @@ class MessageRoundTripTests(unittest.TestCase):
         self.assertEqual(payload["snapshot"]["messages"], [])
         self.assertEqual(payload["snapshot"]["revision"], 3)
 
+    def test_persist_strips_nested_outcome_transcript(self):
+        from discovery.state import TurnOutcome
+
+        messages = tuple(Message(f"m{i}", "user", f"t{i}", sequence=i) for i in range(20))
+        outcome = TurnOutcome(
+            snapshot=Snapshot(messages=messages, revision=2, items=("note",)),
+            response="ok",
+            review=None,
+            rejected_operations=(),
+            error=None,
+            model_attempts=(),
+        )
+        session = Session(
+            snapshot=Snapshot(messages=messages, revision=2, items=("note",)),
+            latest_outcome=outcome,
+        )
+        payload = session_state_for_persist(session)
+        nested = payload["latest_outcome"]["snapshot"]
+        self.assertEqual(nested["messages"], [])
+        self.assertEqual(nested["question_events"], [])
+        self.assertEqual(nested["items"], ["note"])
+        self.assertEqual(payload["latest_outcome"]["model_attempts"], [])
+
     def test_new_messages_appends_only(self):
         before = (Message("a", "user", "1", sequence=1),)
         after = (

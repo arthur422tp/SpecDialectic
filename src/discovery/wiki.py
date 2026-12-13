@@ -4,6 +4,7 @@ import io
 import json
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from .domain import RequirementItem
 from .export import plain, render_draft
 
 
@@ -21,12 +22,13 @@ def okf_bundle(title, concepts):
 
 
 def session_wiki(snapshot, handoff):
+    typed = [entry for entry in snapshot.items if isinstance(entry, RequirementItem)]
     sections = [
-        ("已採納", [entry.content for entry in snapshot.items if entry.stance == "adopted"]),
-        ("待決定", [entry.content for entry in snapshot.items if entry.stance in ("proposed", "exploring")]),
-        ("待驗證", [entry.content for entry in snapshot.items if entry.category == "open_question"
+        ("已採納", [entry.content for entry in typed if entry.stance == "adopted"]),
+        ("待決定", [entry.content for entry in typed if entry.stance in ("proposed", "exploring")]),
+        ("待驗證", [entry.content for entry in typed if entry.category == "open_question"
                     or entry.verification == "unverified"]),
-        ("目標與背景", [entry.content for entry in snapshot.items if entry.category in ("problem", "objective", "context")
+        ("目標與背景", [entry.content for entry in typed if entry.category in ("problem", "objective", "context")
                        and entry.stance == "not_applicable" and entry.verification != "unverified"]),
     ]
     preview = "\n\n".join(

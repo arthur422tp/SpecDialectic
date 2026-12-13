@@ -234,7 +234,7 @@ class PilotSession:
 
 
 class PilotRuntime:
-    """Session maps, model, and origin shared by the stdlib server and FastAPI."""
+    """Session maps, model, and origin shared by the FastAPI pilot app."""
 
     def __init__(self, *, model, trace_dir, origin, access_code, lookup=None, strategy="b"):
         if strategy not in ("b", "br"):
@@ -359,32 +359,6 @@ class PilotRuntime:
     def close_traces(self):
         for session in self.sessions.values():
             session.trace.close()
-
-
-class PilotServer(BoundedHTTPServer):
-    def __init__(self, address, *, model, trace_dir, origin, access_code, lookup=None, strategy="b"):
-        self.runtime = PilotRuntime(
-            model=model, trace_dir=trace_dir, origin=origin, access_code=access_code,
-            lookup=lookup, strategy=strategy,
-        )
-        super().__init__(address, PilotHandler)
-
-    def __getattr__(self, name):
-        runtime = self.__dict__.get("runtime")
-        if runtime is not None:
-            try:
-                return getattr(runtime, name)
-            except AttributeError:
-                pass
-        raise AttributeError(name)
-
-    def service_actions(self):
-        with self.sessions_lock:
-            self.reap_sessions()
-
-    def server_close(self):
-        super().server_close()
-        self.runtime.close_traces()
 
 
 class PilotHandler(BaseHTTPRequestHandler):

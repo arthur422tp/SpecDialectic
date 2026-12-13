@@ -17,7 +17,6 @@ from uuid import UUID, uuid4
 import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import PoolTimeout
-from pydantic import TypeAdapter
 
 from .checkpointing import discard_stale_thread, platform_checkpoint_saver
 from .errors import UserInputError
@@ -36,6 +35,7 @@ from .platform_db import (
 from .public_lookup import startup_lookup
 from .rd_review import Handoff, build_rd_reply_graph, review_text
 from .session_persistence import (
+    SESSION,
     STATE_SCHEMA_VERSION,
     UnsupportedStateSchema,
     fetch_item_rows,
@@ -63,7 +63,6 @@ from .web import (
 )
 from .wiki import daily_wiki, okf_bundle, session_wiki
 
-SESSION = TypeAdapter(Session)
 DUMMY_PASSWORD_HASH = password_hash(secrets.token_hex(32))
 
 
@@ -579,10 +578,14 @@ class PlatformHandler(HealthHandler):
         # Whole ASCII terms and overlapping CJK pairs work without a tokenizer.
         terms = set(re.findall(r"[a-z0-9]{2,}", text.lower()))
         terms.update(pair[1] for pair in re.finditer(r"(?=([\u3400-\u9fff]{2}))", text))
-        matched = sorted(
-            recent, key=lambda item: sum(term in item["body"].lower() for term in terms),
-            reverse=True,
-        )[:3]
+        lowered = [(item, item["body"].lower()) for item in recent]
+        matched = [
+            item for item, _ in sorted(
+                lowered,
+                key=lambda pair: sum(term in pair[1] for term in terms),
+                reverse=True,
+            )[:3]
+        ]
         return {
             "session_history": [
                 {"date": item["record_date"].isoformat(), "revision": item["draft_revision"],

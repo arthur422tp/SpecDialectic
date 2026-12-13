@@ -168,7 +168,8 @@ class CheckpointingTests(unittest.TestCase):
         self.assertIs(build.call_args.kwargs["checkpointer"], saver)
 
     def test_platform_discards_stale_checkpoint_before_explore(self):
-        from discovery.platform_web import SESSION, PlatformHandler, PlatformServer
+        from discovery.platform_web import PlatformHandler, PlatformServer
+        from discovery.session_persistence import SESSION
 
         saver = _saver()
         user = uuid4()
